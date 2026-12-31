@@ -2,7 +2,30 @@
 (() => {
     "use strict";
 
-    const $ = id => document.getElementById(id);
+    // --------------------------------------------------
+    // ELEMENT REFERENCES
+    // Supports both the IDs used in this JS and the
+    // corresponding IDs from the previously shared HTML.
+    // --------------------------------------------------
+
+    const ID_ALIASES = {
+        lobbyMessage: "lobbyPlayerCount",
+        roundDisplay: "currentRoundDisplay",
+        turnMessage: "turnIndicator",
+        pendingDrawMessage: "gameMessage",
+        unoBtn: "declareUnoBtn",
+        topCard: "topDiscardCard",
+        handCount: "handCardCount",
+        colorModal: "wildColorModal",
+        roundResultTitle: "resultsTitle",
+        roundResultMessage: "roundWinnerMessage",
+        backToHomeBtn: "backHomeBtn"
+    };
+
+    const $ = id => {
+        return document.getElementById(id) ||
+            document.getElementById(ID_ALIASES[id] || "");
+    };
 
     let socket = null;
     let roomCode = null;
@@ -20,14 +43,27 @@
         "resultsScreen"
     ];
 
+    // --------------------------------------------------
+    // GENERAL HELPERS
+    // --------------------------------------------------
+
     function showScreen(screenId) {
         screens.forEach(id => {
-            $(id).hidden = id !== screenId;
+            const element = $(id);
+            if (element) {
+                element.hidden = id !== screenId;
+            }
         });
     }
 
     function notify(message) {
         const element = $("notification");
+
+        if (!element) {
+            console.log(message);
+            return;
+        }
+
         element.textContent = message;
         element.hidden = false;
 
@@ -40,6 +76,8 @@
 
     function setConnectionStatus(connected) {
         const element = $("connectionStatus");
+
+        if (!element) return;
 
         element.textContent = connected ? "Connected" : "Disconnected";
         element.classList.toggle("connected", connected);
@@ -62,6 +100,10 @@
 
         return result;
     }
+
+    // --------------------------------------------------
+    // WEBSOCKET CONNECTION
+    // --------------------------------------------------
 
     function connectWebSocket() {
         return new Promise((resolve, reject) => {
@@ -90,7 +132,8 @@
 
                 try {
                     message = JSON.parse(event.data);
-                } catch {
+                } catch (error) {
+                    console.error("Invalid server message:", error);
                     return;
                 }
 
@@ -170,6 +213,10 @@
         }
     }
 
+    // --------------------------------------------------
+    // DRAW CARD RESULT
+    // --------------------------------------------------
+
     function handleDrawResult(result) {
         if (!result) return;
 
@@ -188,10 +235,14 @@
         }
     }
 
+    // --------------------------------------------------
+    // CREATE ROOM
+    // --------------------------------------------------
+
     async function createRoom(event) {
         event.preventDefault();
 
-        const name = $("createPlayerName").value.trim();
+        const name = $("createPlayerName")?.value.trim();
 
         if (!name) {
             notify("Enter your name.");
@@ -200,15 +251,17 @@
 
         const payload = {
             name,
-            max_players: Number($("maxPlayers").value),
-            starting_cards: Number($("startingCards").value),
-            match_mode: $("matchMode").value,
-            target_points: Number($("targetPoints").value),
-            total_rounds: Number($("totalRounds").value)
+            max_players: Number($("maxPlayers")?.value || 4),
+            starting_cards: Number($("startingCards")?.value || 7),
+            match_mode: $("matchMode")?.value || "points",
+            target_points: Number($("targetPoints")?.value || 500),
+            total_rounds: Number($("totalRounds")?.value || 3)
         };
 
         try {
-            $("createRoomBtn").disabled = true;
+            if ($("createRoomBtn")) {
+                $("createRoomBtn").disabled = true;
+            }
 
             const result = await apiRequest("/api/rooms", {
                 method: "POST",
@@ -225,15 +278,21 @@
         } catch (error) {
             notify(error.message);
         } finally {
-            $("createRoomBtn").disabled = false;
+            if ($("createRoomBtn")) {
+                $("createRoomBtn").disabled = false;
+            }
         }
     }
+
+    // --------------------------------------------------
+    // JOIN ROOM
+    // --------------------------------------------------
 
     async function joinRoom(event) {
         event.preventDefault();
 
-        const name = $("joinPlayerName").value.trim();
-        const code = $("joinRoomCode").value.trim().toUpperCase();
+        const name = $("joinPlayerName")?.value.trim();
+        const code = $("joinRoomCode")?.value.trim().toUpperCase();
 
         if (!name || !code) {
             notify("Enter your name and room code.");
@@ -241,7 +300,9 @@
         }
 
         try {
-            $("joinRoomBtn").disabled = true;
+            if ($("joinRoomBtn")) {
+                $("joinRoomBtn").disabled = true;
+            }
 
             const result = await apiRequest(
                 `/api/rooms/${encodeURIComponent(code)}/join`,
@@ -261,9 +322,15 @@
         } catch (error) {
             notify(error.message);
         } finally {
-            $("joinRoomBtn").disabled = false;
+            if ($("joinRoomBtn")) {
+                $("joinRoomBtn").disabled = false;
+            }
         }
     }
+
+    // --------------------------------------------------
+    // RENDER ROOM STATE
+    // --------------------------------------------------
 
     function renderState() {
         if (!roomState) return;
@@ -286,112 +353,159 @@
         }
     }
 
+    // --------------------------------------------------
+    // LOBBY
+    // --------------------------------------------------
+
     function renderLobby() {
-        $("roomCodeDisplay").textContent = roomState.room_code;
+        if (!roomState) return;
+
+        if ($("roomCodeDisplay")) {
+            $("roomCodeDisplay").textContent = roomState.room_code;
+        }
 
         const host = roomState.host_id === playerId;
-        const settings = roomState.settings;
+        const settings = roomState.settings || {};
 
-        $("hostSettings").hidden = !host;
-        $("startGameBtn").hidden = !host;
+        if ($("hostSettings")) {
+            $("hostSettings").hidden = !host;
+        }
 
-        $("lobbyMaxPlayers").value = settings.max_players;
-        $("lobbyStartingCards").value = settings.starting_cards;
+        if ($("startGameBtn")) {
+            $("startGameBtn").hidden = !host;
+        }
 
-        $("lobbyPlayers").innerHTML = "";
+        if ($("lobbyMaxPlayers")) {
+            $("lobbyMaxPlayers").value = settings.max_players;
+        }
 
-        roomState.players.forEach(player => {
-            const item = document.createElement("div");
-            item.className = "player-item";
+        if ($("lobbyStartingCards")) {
+            $("lobbyStartingCards").value = settings.starting_cards;
+        }
 
-            const name = document.createElement("strong");
-            name.textContent = player.name;
+        const playersContainer = $("lobbyPlayers");
 
-            const role = document.createElement("span");
-            role.className = "player-role";
+        if (playersContainer) {
+            playersContainer.innerHTML = "";
 
-            if (player.id === roomState.host_id) {
-                role.textContent = "HOST";
-            } else {
-                role.textContent =
-                    player.connected ? "CONNECTED" : "OFFLINE";
-            }
+            (roomState.players || []).forEach(player => {
+                const item = document.createElement("div");
+                item.className = "player-item";
 
-            item.append(name, role);
-            $("lobbyPlayers").appendChild(item);
-        });
+                const name = document.createElement("strong");
+                name.textContent = player.name;
 
-        $("lobbyMessage").textContent =
-            `${roomState.players.length} / ${settings.max_players} players joined`;
+                const role = document.createElement("span");
+                role.className = "player-role";
+
+                if (player.id === roomState.host_id) {
+                    role.textContent = "HOST";
+                } else {
+                    role.textContent =
+                        player.connected ? "CONNECTED" : "OFFLINE";
+                }
+
+                item.append(name, role);
+                playersContainer.appendChild(item);
+            });
+        }
+
+        if ($("lobbyMessage")) {
+            $("lobbyMessage").textContent =
+                `${(roomState.players || []).length} / ${settings.max_players} players joined`;
+        }
     }
 
+    // --------------------------------------------------
+    // GAME SCREEN
+    // --------------------------------------------------
+
     function renderGame() {
-        const game = roomState.game;
+        const game = roomState?.game;
 
         if (!game) return;
 
-        $("roundDisplay").textContent =
-            `Round ${roomState.current_round}`;
+        if ($("roundDisplay")) {
+            $("roundDisplay").textContent =
+                `Round ${roomState.current_round}`;
+        }
 
-        const currentPlayer = roomState.players.find(
+        const currentPlayer = (roomState.players || []).find(
             player => player.id === game.current_player_id
         );
 
-        $("turnMessage").textContent =
-            currentPlayer
-                ? currentPlayer.id === playerId
-                    ? "Your turn!"
-                    : `${currentPlayer.name}'s turn`
-                : "Waiting for turn...";
+        if ($("turnMessage")) {
+            $("turnMessage").textContent =
+                currentPlayer
+                    ? currentPlayer.id === playerId
+                        ? "Your turn!"
+                        : `${currentPlayer.name}'s turn`
+                    : "Waiting for turn...";
+        }
 
-        $("gamePlayers").innerHTML = "";
+        const playersContainer = $("gamePlayers");
 
-        roomState.players.forEach(player => {
-            const item = document.createElement("div");
-            item.className = "game-player";
+        if (playersContainer) {
+            playersContainer.innerHTML = "";
 
-            if (player.id === game.current_player_id) {
-                item.classList.add("current-turn");
-            }
+            (roomState.players || []).forEach(player => {
+                const item = document.createElement("div");
+                item.className = "game-player";
 
-            const name = document.createElement("strong");
-            name.textContent =
-                player.name + (player.id === playerId ? " (You)" : "");
+                if (player.id === game.current_player_id) {
+                    item.classList.add("current-turn");
+                }
 
-            const count = document.createElement("small");
+                const name = document.createElement("strong");
+                name.textContent =
+                    player.name + (player.id === playerId ? " (You)" : "");
 
-            const gamePlayer = game.players.find(
-                item => item.id === player.id
-            );
+                const count = document.createElement("small");
 
-            count.textContent =
-                `${gamePlayer ? gamePlayer.card_count : 0} cards`;
+                const gamePlayer = (game.players || []).find(
+                    entry => entry.id === player.id
+                );
 
-            item.append(name, count);
-            $("gamePlayers").appendChild(item);
-        });
+                count.textContent =
+                    `${gamePlayer ? gamePlayer.card_count : 0} cards`;
+
+                item.append(name, count);
+                playersContainer.appendChild(item);
+            });
+        }
 
         renderTopCard(game.top_card);
 
-        $("pendingDrawMessage").hidden = !game.pending_draw_amount;
+        if ($("pendingDrawMessage")) {
+            $("pendingDrawMessage").hidden = !game.pending_draw_amount;
 
-        if (game.pending_draw_amount) {
-            $("pendingDrawMessage").textContent =
-                `Draw penalty: ${game.pending_draw_amount} cards`;
+            if (game.pending_draw_amount) {
+                $("pendingDrawMessage").textContent =
+                    `Draw penalty: ${game.pending_draw_amount} cards`;
+            }
         }
 
         const isMyTurn = game.current_player_id === playerId;
 
-        $("drawCardBtn").disabled = !isMyTurn;
-        $("unoBtn").disabled = myHand.length !== 1;
+        if ($("drawCardBtn")) {
+            $("drawCardBtn").disabled = !isMyTurn;
+        }
+
+        if ($("unoBtn")) {
+            $("unoBtn").disabled = myHand.length !== 1;
+        }
 
         renderHand();
     }
 
+    // --------------------------------------------------
+    // TOP CARD
+    // --------------------------------------------------
+
     function renderTopCard(card) {
         const element = $("topCard");
 
-        if (!card) return;
+        if (!element || !card) return;
 
         element.className =
             `uno-card ${
@@ -415,11 +529,20 @@
         return names[value] || value;
     }
 
+    // --------------------------------------------------
+    // PLAYER HAND
+    // --------------------------------------------------
+
     function renderHand() {
         const container = $("playerHand");
+
+        if (!container) return;
+
         container.innerHTML = "";
 
-        $("handCount").textContent = `${myHand.length} cards`;
+        if ($("handCount")) {
+            $("handCount").textContent = `${myHand.length} cards`;
+        }
 
         myHand.forEach(card => {
             const button = document.createElement("button");
@@ -442,7 +565,7 @@
 
             button.addEventListener("click", () => playCard(card));
 
-            const game = roomState && roomState.game;
+            const game = roomState?.game;
 
             button.disabled =
                 !game || game.current_player_id !== playerId;
@@ -450,6 +573,10 @@
             container.appendChild(button);
         });
     }
+
+    // --------------------------------------------------
+    // PLAY CARD
+    // --------------------------------------------------
 
     function playCard(card) {
         if (!roomState || !roomState.game) return;
@@ -461,11 +588,17 @@
 
         if (card.value === "wild" || card.value === "wild4") {
             pendingWildCardId = card.id;
-            $("colorModal").hidden = false;
+
+            if ($("colorModal")) {
+                $("colorModal").hidden = false;
+            }
+
             return;
         }
 
-        sendAction("play_card", { card_id: card.id });
+        sendAction("play_card", {
+            card_id: card.id
+        });
     }
 
     function chooseWildColor(color) {
@@ -477,42 +610,68 @@
         });
 
         pendingWildCardId = null;
-        $("colorModal").hidden = true;
+
+        if ($("colorModal")) {
+            $("colorModal").hidden = true;
+        }
     }
 
+    // --------------------------------------------------
+    // RESULTS
+    // --------------------------------------------------
+
     function renderResults() {
-        const winner = roomState.players.find(
+        const winner = (roomState.players || []).find(
             player => player.id === roomState.game?.winner_id
         );
 
-        $("roundResultTitle").textContent =
-            roomState.match_over ? "Match Finished!" : "Round Finished!";
+        if ($("roundResultTitle")) {
+            $("roundResultTitle").textContent =
+                roomState.match_over ? "Match Finished!" : "Round Finished!";
+        }
 
-        $("roundResultMessage").textContent =
-            winner ? `${winner.name} won the round!` : "Round completed.";
+        if ($("roundResultMessage")) {
+            $("roundResultMessage").textContent =
+                winner ? `${winner.name} won the round!` : "Round completed.";
+        }
 
-        $("remainingCards").innerHTML = "";
-        $("leaderboard").innerHTML = "";
+        if ($("remainingCards")) {
+            $("remainingCards").innerHTML = "";
+        }
 
-        roomState.leaderboard.forEach((player, index) => {
-            const row = document.createElement("div");
-            row.className = "leaderboard-row";
+        const leaderboard = $("leaderboard");
 
-            const rank = document.createElement("strong");
-            rank.textContent = `#${index + 1} ${player.name}`;
+        if (leaderboard) {
+            leaderboard.innerHTML = "";
 
-            const score = document.createElement("span");
-            score.textContent = `${player.score} points`;
+            (roomState.leaderboard || []).forEach((player, index) => {
+                const row = document.createElement("div");
+                row.className = "leaderboard-row";
 
-            row.append(rank, score);
-            $("leaderboard").appendChild(row);
-        });
+                const rank = document.createElement("strong");
+                rank.textContent = `#${index + 1} ${player.name}`;
 
-        $("nextRoundBtn").hidden =
-            roomState.match_over || roomState.host_id !== playerId;
+                const score = document.createElement("span");
+                score.textContent = `${player.score} points`;
 
-        $("backToHomeBtn").hidden = !roomState.match_over;
+                row.append(rank, score);
+                leaderboard.appendChild(row);
+            });
+        }
+
+        if ($("nextRoundBtn")) {
+            $("nextRoundBtn").hidden =
+                roomState.match_over || roomState.host_id !== playerId;
+        }
+
+        if ($("backToHomeBtn")) {
+            $("backToHomeBtn").hidden = !roomState.match_over;
+        }
     }
+
+    // --------------------------------------------------
+    // RESET AND LEAVE ROOM
+    // --------------------------------------------------
 
     function resetSession() {
         if (socket) {
@@ -525,9 +684,37 @@
         playerName = null;
         roomState = null;
         myHand = [];
+        pendingWildCardId = null;
 
         setConnectionStatus(false);
         showScreen("homeScreen");
+
+        // Restore both panels when returning to the home screen.
+        const createPanel = $("createRoomForm")?.closest(".panel");
+        const joinPanel = $("joinRoomForm")?.closest(".panel");
+        const homeGrid = document.querySelector(".home-grid");
+
+        if (createPanel) {
+            createPanel.style.display = "";
+        }
+
+        if (joinPanel) {
+            joinPanel.style.display = "";
+        }
+
+        if (homeGrid) {
+            homeGrid.style.gridTemplateColumns = "";
+            homeGrid.style.justifyContent = "";
+        }
+
+        // Remove the invitation query parameter.
+        if (window.location.search) {
+            history.replaceState(
+                {},
+                document.title,
+                window.location.pathname
+            );
+        }
     }
 
     function leaveRoom() {
@@ -538,22 +725,37 @@
         resetSession();
     }
 
+    // --------------------------------------------------
+    // HOST SETTINGS
+    // --------------------------------------------------
+
     function saveSettings() {
+        if (!$("lobbyMaxPlayers") || !$("lobbyStartingCards")) {
+            notify("Settings fields are missing.");
+            return;
+        }
+
         sendAction("update_settings", {
             max_players: Number($("lobbyMaxPlayers").value),
             starting_cards: Number($("lobbyStartingCards").value)
         });
     }
 
-    // Copy invitation link
+    // --------------------------------------------------
+    // INVITATION LINK
+    // --------------------------------------------------
 
     function getInviteUrl() {
-        const baseUrl = window.location.origin;
-        return `${baseUrl}/?room=${encodeURIComponent(roomCode)}`;
+        if (!roomCode) return "";
+
+        return `${window.location.origin}/?room=${encodeURIComponent(roomCode)}`;
     }
 
     async function copyRoomCode() {
-        if (!roomCode) return;
+        if (!roomCode) {
+            notify("Room code is not available.");
+            return;
+        }
 
         const inviteUrl = getInviteUrl();
 
@@ -564,8 +766,6 @@
             notify(`Room code: ${roomCode}`);
         }
     }
-
-    // Share invitation through WhatsApp
 
     function shareOnWhatsApp() {
         if (!roomCode) {
@@ -584,84 +784,165 @@
         const whatsappUrl =
             `https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`;
 
-        window.open(whatsappUrl, "_blank");
+        window.open(whatsappUrl, "_blank", "noopener,noreferrer");
     }
-        
+
+    // --------------------------------------------------
+    // INVITATION PAGE DISPLAY
+    // --------------------------------------------------
+
+    function handleInviteLink() {
+        const params = new URLSearchParams(window.location.search);
+        const invitedRoomCode = (params.get("room") || "").trim().toUpperCase();
+
+        console.log("Invitation URL:", window.location.href);
+        console.log("Room parameter:", invitedRoomCode);
+
+        if (!invitedRoomCode) {
+            return;
+        }
+
+        const codeInput = $("joinRoomCode");
+        const nameInput = $("joinPlayerName");
+
+        if (!codeInput) {
+            console.error("joinRoomCode element was not found.");
+            return;
+        }
+
+        codeInput.value = invitedRoomCode;
+
+        const createForm = $("createRoomForm");
+        const joinForm = $("joinRoomForm");
+
+        const createPanel = createForm?.closest(".panel");
+        const joinPanel = joinForm?.closest(".panel");
+
+        if (createPanel) {
+            createPanel.style.display = "none";
+        }
+
+        if (joinPanel) {
+            joinPanel.style.display = "block";
+        }
+
+        const homeGrid = document.querySelector(".home-grid");
+
+        if (homeGrid) {
+            homeGrid.style.gridTemplateColumns = "minmax(0, 520px)";
+            homeGrid.style.justifyContent = "center";
+        }
+
+        if (nameInput) {
+            nameInput.focus();
+        }
+    }
+
+    // --------------------------------------------------
+    // MATCH MODE
+    // --------------------------------------------------
 
     function updateMatchMode() {
+        if (!$("matchMode")) return;
+
         const pointsMode = $("matchMode").value === "points";
 
-        $("targetPointsGroup").hidden = !pointsMode;
-        $("totalRoundsGroup").hidden = pointsMode;
+        if ($("targetPointsGroup")) {
+            $("targetPointsGroup").hidden = !pointsMode;
+        }
+
+        if ($("totalRoundsGroup")) {
+            $("totalRoundsGroup").hidden = pointsMode;
+        }
     }
 
+    // --------------------------------------------------
+    // VOICE
+    // --------------------------------------------------
+
     function toggleVoice() {
-        if (!$("voiceToggleBtn").dataset.joined) {
+        const button = $("voiceToggleBtn");
+
+        if (!button) return;
+
+        const status = $("voiceStatus");
+
+        if (!button.dataset.joined) {
             sendAction("voice_join");
 
-            $("voiceToggleBtn").dataset.joined = "true";
-            $("voiceToggleBtn").textContent = "Leave Voice";
+            button.dataset.joined = "true";
+            button.textContent = "Leave Voice";
 
-            $("voiceStatus").textContent =
-                "Voice signaling requested. Audio connection is not implemented yet.";
+            if (status) {
+                status.textContent =
+                    "Voice signaling requested. Audio connection is not implemented yet.";
+            }
         } else {
             sendAction("voice_leave");
 
-            delete $("voiceToggleBtn").dataset.joined;
-            $("voiceToggleBtn").textContent = "Join Voice";
-            $("voiceStatus").textContent = "Voice chat is off";
+            delete button.dataset.joined;
+            button.textContent = "Join Voice";
+
+            if (status) {
+                status.textContent = "Voice chat is off";
+            }
         }
     }
 
-    function handleInviteLink() {
-        const params = new URLSearchParams(location.search);
-        const code = params.get("room");
+    // --------------------------------------------------
+    // INITIALIZATION
+    // --------------------------------------------------
 
-        if (code) {
-            $("joinRoomCode").value = code.toUpperCase();
-            $("joinPlayerName").focus();
-        }
-    }
+    // Run invitation handling before registering event listeners.
+    // This ensures a missing optional button cannot prevent it.
+    updateMatchMode();
+    showScreen("homeScreen");
+    setConnectionStatus(false);
+    handleInviteLink();
 
-    // Event listeners
+    // Home screen
+    $("createRoomForm")?.addEventListener("submit", createRoom);
+    $("joinRoomForm")?.addEventListener("submit", joinRoom);
+    $("matchMode")?.addEventListener("change", updateMatchMode);
 
-    $("createRoomForm").addEventListener("submit", createRoom);
-    $("joinRoomForm").addEventListener("submit", joinRoom);
-
-    $("matchMode").addEventListener("change", updateMatchMode);
-
-    $("startGameBtn").addEventListener("click", () => {
+    // Lobby
+    $("startGameBtn")?.addEventListener("click", () => {
         sendAction("start_game");
     });
 
-    $("saveSettingsBtn").addEventListener("click", saveSettings);
+    $("saveSettingsBtn")?.addEventListener("click", saveSettings);
+    $("copyRoomCodeBtn")?.addEventListener("click", copyRoomCode);
+    $("whatsappShareBtn")?.addEventListener("click", shareOnWhatsApp);
+    $("leaveRoomBtn")?.addEventListener("click", leaveRoom);
 
-    $("copyRoomCodeBtn").addEventListener("click", copyRoomCode);
-
-    $("whatsappShareBtn").addEventListener("click", shareOnWhatsApp);
-
-    $("drawCardBtn").addEventListener("click", () => {
+    // Game
+    $("drawCardBtn")?.addEventListener("click", () => {
         sendAction("draw_card");
     });
 
-    $("unoBtn").addEventListener("click", () => {
+    $("unoBtn")?.addEventListener("click", () => {
         sendAction("declare_uno");
     });
 
-    $("nextRoundBtn").addEventListener("click", () => {
+    $("gameLeaveBtn")?.addEventListener("click", leaveRoom);
+
+    // Results
+    $("nextRoundBtn")?.addEventListener("click", () => {
         sendAction("next_round");
     });
 
-    $("leaveRoomBtn").addEventListener("click", leaveRoom);
-    $("gameLeaveBtn").addEventListener("click", leaveRoom);
+    $("backToHomeBtn")?.addEventListener("click", resetSession);
 
-    $("backToHomeBtn").addEventListener("click", resetSession);
+    // Voice
+    $("voiceToggleBtn")?.addEventListener("click", toggleVoice);
 
-    $("voiceToggleBtn").addEventListener("click", toggleVoice);
-
-    $("cancelColorBtn").addEventListener("click", () => {
+    // Wild card color selection
+    $("cancelColorBtn")?.addEventListener("click", () => {
         pendingWildCardId = null;
-        $("colorModal").hidden = true;
+
+        if ($("colorModal")) {
+            $("colorModal").hidden = true;
+        }
     });
 
     document.querySelectorAll(".color-choice").forEach(button => {
@@ -670,8 +951,6 @@
         });
     });
 
-    updateMatchMode();
-    handleInviteLink();
-    showScreen("homeScreen");
-    setConnectionStatus(false);
+    console.log("UNO application initialized.");
+
 })();
