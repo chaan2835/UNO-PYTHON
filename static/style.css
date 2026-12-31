@@ -745,3 +745,228 @@ label {
 .whatsapp-btn:hover:not(:disabled) {
     background: #15803d;
 }
+
+/* =========================================
+   ENHANCED UNO GAME DESIGN
+========================================= */
+
+/* Game board */
+.game-board {
+    background:
+        radial-gradient(ellipse at center, #15803d, #064e3b 75%);
+    border: 2px solid #22c55e;
+    border-radius: 22px;
+    padding: 24px;
+    box-shadow:
+        0 15px 40px #0007,
+        inset 0 0 30px #0003;
+}
+
+/* Player panels */
+.game-player {
+    min-width: 130px;
+    padding: 15px;
+    background: linear-gradient(145deg, #064e3b, #022c22);
+    border: 2px solid #15803d;
+    border-radius: 14px;
+    transition: all 0.25s ease;
+    position: relative;
+}
+
+.game-player strong {
+    font-size: 15px;
+    color: #ffffff;
+}
+
+.game-player small {
+    font-size: 12px;
+    color: #bbf7d0;
+}
+
+/* Active player's turn */
+.game-player.current-turn {
+    border: 3px solid #facc15;
+    background: linear-gradient(145deg, #166534, #14532d);
+    box-shadow:
+        0 0 0 3px #facc1533,
+        0 0 22px #facc15aa;
+    transform: translateY(-5px);
+}
+
+/* Current player badge */
+.turn-badge {
+    display: inline-block;
+    margin-top: 10px;
+    padding: 5px 10px;
+    border-radius: 20px;
+    background: #facc15;
+    color: #422006;
+    font-size: 10px;
+    font-weight: 900;
+    letter-spacing: 0.5px;
+}
+
+/* Your player panel */
+.game-player.my-player {
+    border-color: #38bdf8;
+}
+
+.game-player.my-player.current-turn {
+    border-color: #facc15;
+}
+
+/* Current turn message */
+.turn-indicator {
+    padding: 13px;
+    border-radius: 12px;
+    background: #052e16;
+    border: 1px solid #4ade80;
+    color: #fef08a;
+    font-size: 17px;
+    letter-spacing: 0.4px;
+}
+
+/* Current colour badge */
+.current-color-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 85px;
+    padding: 8px 16px;
+    margin-left: 8px;
+    border-radius: 25px;
+    border: 2px solid white;
+    font-size: 13px;
+    font-weight: 900;
+    color: white;
+    background: #334155;
+    box-shadow: 0 3px 10px #0005;
+}
+
+.current-color-badge.red {
+    background: #dc2626;
+}
+
+.current-color-badge.blue {
+    background: #2563eb;
+}
+
+.current-color-badge.green {
+    background: #16a34a;
+}
+
+.current-color-badge.yellow {
+    background: #eab308;
+    color: #111827;
+}
+
+/* Draw and discard piles */
+.deck-card,
+.uno-card {
+    width: 115px;
+    height: 165px;
+    border-radius: 16px;
+    border-width: 5px;
+    box-shadow: 0 8px 20px #0008;
+}
+
+.deck-card {
+    background: linear-gradient(135deg, #dc2626, #991b1b);
+    outline: 2px solid #ffffff55;
+}
+
+.uno-card {
+    transform: rotate(3deg);
+}
+
+/* Player hand area */
+.hand-area {
+    margin-top: 20px;
+    padding: 22px;
+    border: 1px solid #22c55e;
+    background: linear-gradient(145deg, #064e3b, #022c22);
+    border-radius: 18px;
+}
+
+/* Individual cards */
+.uno-player-card {
+    border-radius: 12px;
+    border: 3px solid white;
+    box-shadow: 0 5px 12px #0006;
+}
+
+.uno-player-card:hover:not(:disabled) {
+    transform: translateY(-12px) scale(1.06);
+    box-shadow: 0 12px 20px #0008;
+    z-index: 2;
+}
+
+/* Game action buttons */
+.game-actions button {
+    min-width: 130px;
+    border-radius: 12px;
+    padding: 14px 20px;
+    font-weight: 900;
+    box-shadow: 0 4px 10px #0004;
+}
+
+#drawCardBtn {
+    background: #2563eb;
+}
+
+#drawCardBtn:hover:not(:disabled) {
+    background: #1d4ed8;
+}
+
+.uno-btn {
+    background: linear-gradient(135deg, #ef4444, #991b1b);
+    border: 2px solid white;
+}
+
+/* Pending penalty */
+.pending-draw-message {
+    border: 1px solid #fca5a5;
+    box-shadow: 0 4px 12px #0004;
+    animation: penaltyPulse 1.5s infinite alternate;
+}
+
+@keyframes penaltyPulse {
+    from {
+        box-shadow: 0 0 5px #ef444455;
+    }
+
+    to {
+        box-shadow: 0 0 18px #ef4444aa;
+    }
+}
+
+/* Mobile improvements */
+@media (max-width: 480px) {
+    .game-player {
+        min-width: 100px;
+        padding: 11px 8px;
+    }
+
+    .game-player strong {
+        font-size: 12px;
+    }
+
+    .turn-badge {
+        font-size: 9px;
+        padding: 4px 7px;
+    }
+
+    .game-board {
+        padding: 12px;
+    }
+
+    .current-color-badge {
+        min-width: 70px;
+        font-size: 11px;
+    }
+
+    .game-actions button {
+        min-width: 0;
+        font-size: 13px;
+    }
+}

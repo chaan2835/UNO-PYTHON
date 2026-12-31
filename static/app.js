@@ -435,20 +435,25 @@
 
         if ($("roundDisplay")) {
             $("roundDisplay").textContent =
-                `Round ${roomState.current_round}`;
+                `Round ${roomState.current_round ?? 1}`;
         }
 
-        const currentPlayer = (roomState.players || []).find(
-            player => player.id === game.current_player_id
+        if ($("gameRoomCode")) {
+            $("gameRoomCode").textContent = roomState.room_code || roomCode || "";
+        }
+
+        const players = Array.isArray(roomState.players) ? roomState.players : [];
+        const currentPlayer = players.find(
+            player => String(player.id) === String(game.current_player_id)
         );
+        const isMyTurn =
+            String(game.current_player_id) === String(playerId);
 
         if ($("turnMessage")) {
-            $("turnMessage").textContent =
-                currentPlayer
-                    ? currentPlayer.id === playerId
-                        ? "Your turn!"
-                        : `${currentPlayer.name}'s turn`
-                    : "Waiting for turn...";
+            $("turnMessage").textContent = currentPlayer
+                ? (isMyTurn ? "YOUR TURN! Play a card or draw." : `${currentPlayer.name}'s turn`)
+                : "Waiting for turn...";
+            $("turnMessage").classList.toggle("my-turn", isMyTurn);
         }
 
         const playersContainer = $("gamePlayers");
@@ -456,33 +461,44 @@
         if (playersContainer) {
             playersContainer.innerHTML = "";
 
-            (roomState.players || []).forEach(player => {
+            players.forEach(player => {
                 const item = document.createElement("div");
-                item.className = "game-player";
+                const isCurrentTurn =
+                    String(player.id) === String(game.current_player_id);
+                const isMe = String(player.id) === String(playerId);
 
-                if (player.id === game.current_player_id) {
-                    item.classList.add("current-turn");
-                }
+                item.className = "game-player";
+                item.dataset.playerId = player.id;
+
+                if (isCurrentTurn) item.classList.add("current-turn");
+                if (isMe) item.classList.add("my-player");
+                if (isCurrentTurn) item.setAttribute("aria-current", "true");
 
                 const name = document.createElement("strong");
-                name.textContent =
-                    player.name + (player.id === playerId ? " (You)" : "");
-
-                const count = document.createElement("small");
+                name.textContent = player.name + (isMe ? " (You)" : "");
 
                 const gamePlayer = (game.players || []).find(
-                    entry => entry.id === player.id
+                    entry => String(entry.id) === String(player.id)
                 );
 
-                count.textContent =
-                    `${gamePlayer ? gamePlayer.card_count : 0} cards`;
+                const count = document.createElement("small");
+                count.textContent = `${gamePlayer?.card_count ?? 0} cards`;
 
                 item.append(name, count);
+
+                if (isCurrentTurn) {
+                    const badge = document.createElement("span");
+                    badge.className = "turn-badge";
+                    badge.textContent = isMe ? "YOUR TURN" : "PLAYING";
+                    item.appendChild(badge);
+                }
+
                 playersContainer.appendChild(item);
             });
         }
 
         renderTopCard(game.top_card);
+        renderCurrentColor(game.current_color, game.top_card);
 
         if ($("pendingDrawMessage")) {
             $("pendingDrawMessage").hidden = !game.pending_draw_amount;
@@ -493,14 +509,12 @@
             }
         }
 
-        const isMyTurn = game.current_player_id === playerId;
-
         if ($("drawCardBtn")) {
             $("drawCardBtn").disabled = !isMyTurn;
         }
 
         if ($("unoBtn")) {
-            $("unoBtn").disabled = myHand.length !== 1;
+            $("unoBtn").disabled = !isMyTurn || myHand.length !== 1;
         }
 
         renderHand();
@@ -513,16 +527,40 @@
     function renderTopCard(card) {
         const element = $("topCard");
 
-        if (!element || !card) return;
+        if (!element) return;
 
-        element.className =
-            `uno-card ${
-                card.value === "wild" || card.value === "wild4"
-                    ? card.value
-                    : card.color
-            }`;
+        if (!card) {
+            element.className = "uno-card";
+            element.textContent = "--";
+            return;
+        }
 
+        const wild = card.value === "wild" || card.value === "wild4";
+        element.className = `uno-card ${wild ? card.value : (card.color || "")}`;
         element.textContent = formatCardValue(card.value);
+    }
+
+    function renderCurrentColor(currentColor, topCard) {
+        const element = $("currentColorDisplay");
+        if (!element) return;
+
+        // The engine's current_color is authoritative. The top-card colour
+        // is a safe fallback for ordinary coloured cards.
+        const color = String(
+            currentColor || topCard?.color || ""
+        ).trim().toLowerCase();
+
+        const validColors = ["red", "blue", "green", "yellow"];
+
+        element.className = "current-color-badge";
+        if (validColors.includes(color)) {
+            element.textContent = color.toUpperCase();
+            element.classList.add(color);
+            element.setAttribute("aria-label", `Current colour: ${color}`);
+        } else {
+            element.textContent = "--";
+            element.setAttribute("aria-label", "Current colour unavailable");
+        }
     }
 
     function formatCardValue(value) {
@@ -576,7 +614,7 @@
             const game = roomState?.game;
 
             button.disabled =
-                !game || game.current_player_id !== playerId;
+                !game || String(game.current_player_id) !== String(playerId);
 
             container.appendChild(button);
         });
