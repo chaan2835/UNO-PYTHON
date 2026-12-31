@@ -807,38 +807,35 @@
         console.log("Invitation URL:", window.location.href);
         console.log("Room parameter:", invitedRoomCode);
 
-        if (!invitedRoomCode) {
-            return;
-        }
+        if (!invitedRoomCode) return;
 
         const codeInput = $("joinRoomCode");
         const nameInput = $("joinPlayerName");
 
         if (!codeInput) {
-            console.error("joinRoomCode element was not found.");
+            console.error("Join room code input not found.");
             return;
         }
 
-        // Automatically fill the invitation room code.
+        // Fill the room code automatically.
         codeInput.value = invitedRoomCode;
 
-        // Find both panels using their actual forms.
-        const createPanel =
-            $("createRoomForm")?.closest(".panel");
+        // Find the panels containing the forms.
+        const createPanel = $("createRoomForm")?.closest(".panel");
+        const joinPanel = $("joinRoomForm")?.closest(".panel");
 
-        const joinPanel =
-            $("joinRoomForm")?.closest(".panel");
-
-        // Hide Create Room completely.
-        if (createPanel) {
-            createPanel.style.setProperty("display", "none", "important");
+        if (!createPanel || !joinPanel) {
+            console.error("Could not find both room panels.");
+            return;
         }
 
-        // Show only Join Room.
-        if (joinPanel) {
-            joinPanel.style.removeProperty("display");
-            joinPanel.hidden = false;
-        }
+        // Hide Create Room.
+        createPanel.hidden = true;
+        createPanel.style.setProperty("display", "none", "important");
+
+        // Show Join Room.
+        joinPanel.hidden = false;
+        joinPanel.style.setProperty("display", "block", "important");
 
         // Center the Join Room panel.
         const homeGrid = document.querySelector(".home-grid");
@@ -848,13 +845,14 @@
             homeGrid.style.justifyContent = "center";
         }
 
+        console.log("Invitation mode activated.");
+        console.log("Room code filled:", codeInput.value);
+        console.log("Create panel hidden:", getComputedStyle(createPanel).display === "none");
+        console.log("Join panel visible:", getComputedStyle(joinPanel).display !== "none");
+
         if (nameInput) {
             nameInput.focus();
         }
-
-        console.log("Invitation mode activated.");
-        console.log("Create panel hidden:", !!createPanel);
-        console.log("Join panel found:", !!joinPanel);
     }
 
     // --------------------------------------------------
