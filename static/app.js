@@ -4,8 +4,6 @@
 
     // --------------------------------------------------
     // ELEMENT REFERENCES
-    // Supports both the IDs used in this JS and the
-    // corresponding IDs from the previously shared HTML.
     // --------------------------------------------------
 
     const ID_ALIASES = {
@@ -22,10 +20,21 @@
         backToHomeBtn: "backHomeBtn"
     };
 
-    const $ = id => {
-        return document.getElementById(id) ||
-            document.getElementById(ID_ALIASES[id] || "");
-    };
+    const $ = id =>
+        document.getElementById(id) ||
+        document.getElementById(ID_ALIASES[id] || "");
+
+    // Safe event listener registration.
+    // Missing HTML elements will not stop the application.
+    function on(id, event, handler) {
+        const element = $(id);
+
+        if (element) {
+            element.addEventListener(event, handler);
+        } else {
+            console.warn(`Optional element not found: ${id}`);
+        }
+    }
 
     let socket = null;
     let roomCode = null;
@@ -50,6 +59,7 @@
     function showScreen(screenId) {
         screens.forEach(id => {
             const element = $(id);
+
             if (element) {
                 element.hidden = id !== screenId;
             }
@@ -398,12 +408,10 @@
                 const role = document.createElement("span");
                 role.className = "player-role";
 
-                if (player.id === roomState.host_id) {
-                    role.textContent = "HOST";
-                } else {
-                    role.textContent =
-                        player.connected ? "CONNECTED" : "OFFLINE";
-                }
+                role.textContent =
+                    player.id === roomState.host_id
+                        ? "HOST"
+                        : player.connected ? "CONNECTED" : "OFFLINE";
 
                 item.append(name, role);
                 playersContainer.appendChild(item);
@@ -689,7 +697,7 @@
         setConnectionStatus(false);
         showScreen("homeScreen");
 
-        // Restore both panels when returning to the home screen.
+        // Restore both panels when returning home.
         const createPanel = $("createRoomForm")?.closest(".panel");
         const joinPanel = $("joinRoomForm")?.closest(".panel");
         const homeGrid = document.querySelector(".home-grid");
@@ -707,7 +715,7 @@
             homeGrid.style.justifyContent = "";
         }
 
-        // Remove the invitation query parameter.
+        // Remove invitation query parameter.
         if (window.location.search) {
             history.replaceState(
                 {},
@@ -793,7 +801,8 @@
 
     function handleInviteLink() {
         const params = new URLSearchParams(window.location.search);
-        const invitedRoomCode = (params.get("room") || "").trim().toUpperCase();
+        const invitedRoomCode =
+            (params.get("room") || "").trim().toUpperCase();
 
         console.log("Invitation URL:", window.location.href);
         console.log("Room parameter:", invitedRoomCode);
@@ -810,22 +819,28 @@
             return;
         }
 
+        // Automatically fill the invitation room code.
         codeInput.value = invitedRoomCode;
 
-        const createForm = $("createRoomForm");
-        const joinForm = $("joinRoomForm");
+        // Find both panels using their actual forms.
+        const createPanel =
+            $("createRoomForm")?.closest(".panel");
 
-        const createPanel = createForm?.closest(".panel");
-        const joinPanel = joinForm?.closest(".panel");
+        const joinPanel =
+            $("joinRoomForm")?.closest(".panel");
 
+        // Hide Create Room completely.
         if (createPanel) {
-            createPanel.style.display = "none";
+            createPanel.style.setProperty("display", "none", "important");
         }
 
+        // Show only Join Room.
         if (joinPanel) {
-            joinPanel.style.display = "block";
+            joinPanel.style.removeProperty("display");
+            joinPanel.hidden = false;
         }
 
+        // Center the Join Room panel.
         const homeGrid = document.querySelector(".home-grid");
 
         if (homeGrid) {
@@ -836,6 +851,10 @@
         if (nameInput) {
             nameInput.focus();
         }
+
+        console.log("Invitation mode activated.");
+        console.log("Create panel hidden:", !!createPanel);
+        console.log("Join panel found:", !!joinPanel);
     }
 
     // --------------------------------------------------
@@ -893,64 +912,75 @@
     // INITIALIZATION
     // --------------------------------------------------
 
-    // Run invitation handling before registering event listeners.
-    // This ensures a missing optional button cannot prevent it.
-    updateMatchMode();
-    showScreen("homeScreen");
-    setConnectionStatus(false);
-    handleInviteLink();
+    function initializeApp() {
+        updateMatchMode();
+        showScreen("homeScreen");
+        setConnectionStatus(false);
 
-    // Home screen
-    $("createRoomForm")?.addEventListener("submit", createRoom);
-    $("joinRoomForm")?.addEventListener("submit", joinRoom);
-    $("matchMode")?.addEventListener("change", updateMatchMode);
+        // Process invitation before attaching event listeners.
+        handleInviteLink();
 
-    // Lobby
-    $("startGameBtn")?.addEventListener("click", () => {
-        sendAction("start_game");
-    });
+        // Home screen
+        on("createRoomForm", "submit", createRoom);
+        on("joinRoomForm", "submit", joinRoom);
+        on("matchMode", "change", updateMatchMode);
 
-    $("saveSettingsBtn")?.addEventListener("click", saveSettings);
-    $("copyRoomCodeBtn")?.addEventListener("click", copyRoomCode);
-    $("whatsappShareBtn")?.addEventListener("click", shareOnWhatsApp);
-    $("leaveRoomBtn")?.addEventListener("click", leaveRoom);
-
-    // Game
-    $("drawCardBtn")?.addEventListener("click", () => {
-        sendAction("draw_card");
-    });
-
-    $("unoBtn")?.addEventListener("click", () => {
-        sendAction("declare_uno");
-    });
-
-    $("gameLeaveBtn")?.addEventListener("click", leaveRoom);
-
-    // Results
-    $("nextRoundBtn")?.addEventListener("click", () => {
-        sendAction("next_round");
-    });
-
-    $("backToHomeBtn")?.addEventListener("click", resetSession);
-
-    // Voice
-    $("voiceToggleBtn")?.addEventListener("click", toggleVoice);
-
-    // Wild card color selection
-    $("cancelColorBtn")?.addEventListener("click", () => {
-        pendingWildCardId = null;
-
-        if ($("colorModal")) {
-            $("colorModal").hidden = true;
-        }
-    });
-
-    document.querySelectorAll(".color-choice").forEach(button => {
-        button.addEventListener("click", () => {
-            chooseWildColor(button.dataset.color);
+        // Lobby
+        on("startGameBtn", "click", () => {
+            sendAction("start_game");
         });
-    });
 
-    console.log("UNO application initialized.");
+        on("saveSettingsBtn", "click", saveSettings);
+        on("copyRoomCodeBtn", "click", copyRoomCode);
+        on("whatsappShareBtn", "click", shareOnWhatsApp);
+        on("leaveRoomBtn", "click", leaveRoom);
+
+        // Game
+        on("drawCardBtn", "click", () => {
+            sendAction("draw_card");
+        });
+
+        on("unoBtn", "click", () => {
+            sendAction("declare_uno");
+        });
+
+        on("gameLeaveBtn", "click", leaveRoom);
+
+        // Results
+        on("nextRoundBtn", "click", () => {
+            sendAction("next_round");
+        });
+
+        on("backToHomeBtn", "click", resetSession);
+
+        // Voice
+        on("voiceToggleBtn", "click", toggleVoice);
+
+        // Wild card color selection
+        on("cancelColorBtn", "click", () => {
+            pendingWildCardId = null;
+
+            if ($("colorModal")) {
+                $("colorModal").hidden = true;
+            }
+        });
+
+        document.querySelectorAll(".color-choice").forEach(button => {
+            button.addEventListener("click", () => {
+                chooseWildColor(button.dataset.color);
+            });
+        });
+
+        console.log("UNO application initialized.");
+    }
+
+    // Wait until the HTML document is fully loaded.
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initializeApp, {
+            once: true
+        });
+    } else {
+        initializeApp();
+    }
 
 })();
