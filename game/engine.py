@@ -1,0 +1,421 @@
+
+import random
+import uuid
+
+
+COLORS = ["red", "blue", "green", "yellow"]
+
+CARD_VALUES = (
+    ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    + ["skip", "reverse", "draw2"]
+)
+
+CARD_POINTS = {
+    "skip": 20,
+    "reverse": 20,
+    "draw2": 20,
+    "wild": 50,
+    "wild4": 50,
+}
+
+
+def create_card(color, value):
+    return {
+        "id": str(uuid.uuid4()),
+        "color": color,
+        "value": value,
+    }
+
+
+def create_deck():
+    """Create a standard 108-card UNO deck."""
+    deck = []
+
+    for color in COLORS:
+        deck.append(create_card(color, "0"))
+
+        for value in CARD_VALUES[1:]:
+            deck.append(create_card(color, value))
+            deck.append(create_card(color, value))
+
+    for _ in range(4):
+        deck.append(create_card("wild", "wild"))
+        deck.append(create_card("wild", "wild4"))
+
+    random.shuffle(deck)
+    return deck
+
+
+def card_points(card):
+    value = card["value"]
+
+    if value.isdigit():
+        return int(value)
+
+    return CARD_POINTS.get(value, 0)
+
+
+class UnoGame:
+    def __init__(self, players, starting_cards=7):
+        if not 2 <= len(players) <= 10:
+            raise ValueError("UNO requires between 2 and 10 players.")
+
+        if not 7 <= starting_cards <= 20:
+            raise ValueError("Starting cards must be between 7 and 20.")
+
+        self.players = [
+            {
+                "id": player["id"],
+                "name": player["name"],
+                "hand": [],
+            }
+            for player in players
+        ]
+
+        self.starting_cards = starting_cards
+        self.deck = create_deck()
+        self.discard_pile = []
+
+        self.current_index = 0
+        self.direction = 1
+        self.current_color = None
+
+        self.pending_draw_type = None
+        self.pending_draw_amount = 0
+
+        self.round_over = False
+        self.winner_id = None
+
+        self._deal_cards()
+        self._start_discard_pile()
+
+    def _deal_cards(self):
+        for _ in range(self.starting_cards):
+            for player in self.players:
+                player["hand"].append(self.deck.pop())
+
+    def _start_discard_pile(self):
+        # Start with a number card to avoid an opening action card.
+        index = next(
+            (
+                i for i, card in enumerate(self.deck)
+                if card["value"].isdigit()
+            ),
+            None,
+        )
+
+        if index is None:
+            raise RuntimeError("Could not find a starting number card.")
+
+        card = self.deck.pop(index)
+        self.discard_pile.append(card)
+        self.current_color = card["color"]
+
+    def get_player(self, player_id):
+        for player in self.players:
+            if player["id"] == player_id:
+                return player
+
+        raise ValueError("Player not found.")
+
+    def get_current_player(self):
+        return self.players[self.current_index]
+
+    def get_top_card(self):
+        return self.discard_pile[-1]
+
+    def get_public_state(self):
+        return {
+            "players": [
+                {
+                    "id": player["id"],
+                    "name": player["name"],
+                    "card_count": len(player["hand"]),
+                }
+                for player in self.players
+            ],
+            "current_player_id": self.get_current_player()["id"],
+            "current_color": self.current_color,
+            "top_card": self.get_top_card(),
+            "direction": self.direction,
+            "pending_draw_type": self.pending_draw_type,
+            "pending_draw_amount": self.pending_draw_amount,
+            "round_over": self.round_over,
+            "winner_id": self.winner_id,
+        }
+
+    def get_player_hand(self, player_id):
+        return list(self.get_player(player_id)["hand"])
+
+    def _reshuffle_if_needed(self):
+        if self.deck:
+            return
+
+        if len(self.discard_pile) <= 1:
+            raise RuntimeError("No cards available to draw.")
+
+        top_card = self.discard_pile[-1]
+        remaining = self.discard_pile[:-1]
+
+        random.shuffle(remaining)
+
+        self.deck = remaining
+        self.discard_pile = [top_card]
+
+    def _draw_cards(self, player, amount):
+        drawn = []
+
+        for _ in range(amount):
+            self._reshuffle_if_needed()
+
+            if not self.deck:
+                break
+
+            card = self.deck.pop()
+            player["hand"].append(card)
+            drawn.append(card)
+
+        return drawn
+
+    def _next_index(self, index=None):
+        if index is None:
+            index = self.current_index
+
+        return (
+            index + self.direction
+        ) % len(self.players)
+
+    def _advance_turn(self):
+        self.current_index = self._next_index()
+
+    def _is_draw_card(self, card):
+        return card["value"] in ("draw2", "wild4")
+
+    def _is_playable(self, card):
+        if self.pending_draw_amount:
+            return card["value"] == self.pending_draw_type
+
+        if card["value"] in ("wild", "wild4"):
+            return True
+
+        top_card = self.get_top_card()
+
+        return (
+            card["color"] == self.current_color
+            or card["value"] == top_card["value"]
+        )
+
+    def playable_cards(self, player_id):
+        player = self.get_player(player_id)
+
+        if player_id != self.get_current_player()["id"]:
+            return []
+
+        return [
+            card for card in player["hand"]
+            if self._is_playable(card)
+        ]
+
+    def play_card(self, player_id, card_id, chosen_color=None):
+        if self.round_over:
+            raise ValueError("This round has already ended.")
+
+        player = self.get_player(player_id)
+
+        if player_id != self.get_current_player()["id"]:
+            raise ValueError("It is not your turn.")
+
+        card = next(
+            (item for item in player["hand"] if item["id"] == card_id),
+            None,
+        )
+
+        if card is None:
+            raise ValueError("Card not found in your hand.")
+
+        if not self._is_playable(card):
+            raise ValueError("That card cannot be played.")
+
+        if card["value"] in ("wild", "wild4"):
+            if chosen_color not in COLORS:
+                raise ValueError("Choose a valid color for a Wild card.")
+
+        # Remove the card from the player's hand.
+        player["hand"].remove(card)
+        self.discard_pile.append(card)
+
+        if card["value"] in ("wild", "wild4"):
+            self.current_color = chosen_color
+        else:
+            self.current_color = card["color"]
+
+        # Check for a round winner.
+        if not player["hand"]:
+            self.round_over = True
+            self.winner_id = player_id
+
+            self.pending_draw_type = None
+            self.pending_draw_amount = 0
+
+            return {
+                "played_card": card,
+                "round_over": True,
+                "winner_id": player_id,
+            }
+
+        self._apply_card_effect(card)
+
+        return {
+            "played_card": card,
+            "round_over": self.round_over,
+            "winner_id": self.winner_id,
+        }
+
+    def _apply_card_effect(self, card):
+        value = card["value"]
+
+        # Custom stacking rule:
+        # +2 can stack only on +2.
+        # +4 can stack only on +4.
+        if value in ("draw2", "wild4"):
+            if self.pending_draw_amount == 0:
+                self.pending_draw_type = value
+
+            self.pending_draw_amount += (
+                2 if value == "draw2" else 4
+            )
+
+            self._advance_turn()
+            return
+
+        if value == "reverse":
+            if len(self.players) == 2:
+                # In a two-player game, Reverse acts like Skip.
+                self._advance_turn()
+                self._advance_turn()
+            else:
+                self.direction *= -1
+                self._advance_turn()
+            return
+
+        if value == "skip":
+            self._advance_turn()
+            self._advance_turn()
+            return
+
+        self._advance_turn()
+
+    def draw_card(self, player_id):
+        if self.round_over:
+            raise ValueError("This round has already ended.")
+
+        player = self.get_player(player_id)
+
+        if player_id != self.get_current_player()["id"]:
+            raise ValueError("It is not your turn.")
+
+        # If a stacking penalty is active, the player must
+        # draw the full penalty and lose their turn.
+        if self.pending_draw_amount:
+            amount = self.pending_draw_amount
+            drawn = self._draw_cards(player, amount)
+
+            self.pending_draw_type = None
+            self.pending_draw_amount = 0
+
+            self._advance_turn()
+
+            return {
+                "cards": drawn,
+                "penalty": amount,
+                "turn_ended": True,
+            }
+
+        # Normal turn: draw exactly one card.
+        drawn = self._draw_cards(player, 1)
+
+        if not drawn:
+            raise RuntimeError("No cards available to draw.")
+
+        card = drawn[0]
+
+        # If the drawn card is playable, the caller can
+        # offer the player the choice to play or keep it.
+        playable = self._is_playable(card)
+
+        if not playable:
+            self._advance_turn()
+
+        return {
+            "cards": drawn,
+            "penalty": 0,
+            "playable": playable,
+            "turn_ended": not playable,
+        }
+
+    def keep_drawn_card(self, player_id, card_id):
+        if self.round_over:
+            raise ValueError("This round has already ended.")
+
+        if player_id != self.get_current_player()["id"]:
+            raise ValueError("It is not your turn.")
+
+        player = self.get_player(player_id)
+
+        card = next(
+            (item for item in player["hand"] if item["id"] == card_id),
+            None,
+        )
+
+        if card is None:
+            raise ValueError("Drawn card not found.")
+
+        # The player may keep a drawn card only if it is
+        # currently playable. Otherwise the turn already ended.
+        if not self._is_playable(card):
+            raise ValueError("This card is not playable.")
+
+        self._advance_turn()
+
+        return {"turn_ended": True}
+
+    def declare_uno(self, player_id):
+        player = self.get_player(player_id)
+
+        if len(player["hand"]) != 1:
+            raise ValueError("UNO can only be declared with one card.")
+
+        return True
+
+    def catch_uno(self, catcher_id, target_id):
+        if catcher_id == target_id:
+            raise ValueError("You cannot catch yourself.")
+
+        target = self.get_player(target_id)
+
+        if len(target["hand"]) != 1:
+            raise ValueError("That player does not have one card.")
+
+        # UNO declaration tracking will be added in the
+        # room/game integration stage.
+        return {
+            "caught_player_id": target_id,
+            "penalty_cards": 1,
+        }
+
+    def calculate_round_points(self):
+        if not self.round_over or not self.winner_id:
+            raise ValueError("The round has not finished.")
+
+        total = 0
+
+        for player in self.players:
+            if player["id"] == self.winner_id:
+                continue
+
+            total += sum(
+                card_points(card)
+                for card in player["hand"]
+            )
+
+        return total

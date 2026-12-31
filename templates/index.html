@@ -1,0 +1,412 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UNO Multiplayer</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="app-container">
+
+        <header class="app-header">
+            <div class="brand">
+                <h1>UNO</h1>
+                <span>Multiplayer</span>
+            </div>
+            <div id="connectionStatus" class="connection-status">
+                Connecting...
+            </div>
+        </header>
+
+        <main>
+            <!-- HOME SCREEN -->
+            <section id="homeScreen" class="screen">
+                <div class="welcome-section">
+                    <h2>Play together. Anytime. Anywhere.</h2>
+                    <p>Create a room or join your friends using a room code.</p>
+                </div>
+
+                <div class="home-grid">
+
+                    <!-- CREATE ROOM -->
+                    <div class="panel">
+                        <h2>Create a Room</h2>
+
+                        <form id="createRoomForm">
+                            <label for="createPlayerName">Your name</label>
+                            <input
+                                type="text"
+                                id="createPlayerName"
+                                maxlength="20"
+                                placeholder="Enter your name"
+                                required
+                            >
+
+                            <label for="maxPlayers">Maximum players</label>
+                            <select id="maxPlayers">
+                                <option value="2">2 Players</option>
+                                <option value="3">3 Players</option>
+                                <option value="4">4 Players</option>
+                                <option value="5">5 Players</option>
+                                <option value="6">6 Players</option>
+                                <option value="7">7 Players</option>
+                                <option value="8">8 Players</option>
+                                <option value="9">9 Players</option>
+                                <option value="10" selected>10 Players</option>
+                            </select>
+
+                            <label for="startingCards">Starting cards</label>
+                            <select id="startingCards">
+                                <option value="7" selected>7 Cards</option>
+                                <option value="8">8 Cards</option>
+                                <option value="9">9 Cards</option>
+                                <option value="10">10 Cards</option>
+                                <option value="11">11 Cards</option>
+                                <option value="12">12 Cards</option>
+                                <option value="13">13 Cards</option>
+                                <option value="14">14 Cards</option>
+                                <option value="15">15 Cards</option>
+                                <option value="16">16 Cards</option>
+                                <option value="17">17 Cards</option>
+                                <option value="18">18 Cards</option>
+                                <option value="19">19 Cards</option>
+                                <option value="20">20 Cards</option>
+                            </select>
+
+                            <label for="matchMode">Match mode</label>
+                            <select id="matchMode">
+                                <option value="points" selected>Points</option>
+                                <option value="rounds">Fixed rounds</option>
+                            </select>
+
+                            <div id="targetPointsGroup">
+                                <label for="targetPoints">Target points</label>
+                                <select id="targetPoints">
+                                    <option value="100">100 Points</option>
+                                    <option value="200">200 Points</option>
+                                    <option value="300">300 Points</option>
+                                    <option value="400">400 Points</option>
+                                    <option value="500" selected>500 Points</option>
+                                    <option value="600">600 Points</option>
+                                    <option value="700">700 Points</option>
+                                    <option value="800">800 Points</option>
+                                    <option value="900">900 Points</option>
+                                    <option value="1000">1000 Points</option>
+                                </select>
+                            </div>
+
+                            <div id="totalRoundsGroup" hidden>
+                                <label for="totalRounds">Number of rounds</label>
+                                <select id="totalRounds">
+                                    <option value="1">1 Round</option>
+                                    <option value="2">2 Rounds</option>
+                                    <option value="3">3 Rounds</option>
+                                    <option value="5" selected>5 Rounds</option>
+                                    <option value="10">10 Rounds</option>
+                                </select>
+                            </div>
+
+                            <button type="submit" id="createRoomBtn" class="primary-btn">
+                                Create Room
+                            </button>
+                        </form>
+                    </div>
+
+                    <!-- JOIN ROOM -->
+                    <div class="panel">
+                        <h2>Join a Room</h2>
+
+                        <form id="joinRoomForm">
+                            <label for="joinPlayerName">Your name</label>
+                            <input
+                                type="text"
+                                id="joinPlayerName"
+                                maxlength="20"
+                                placeholder="Enter your name"
+                                required
+                            >
+
+                            <label for="joinRoomCode">Room code</label>
+                            <input
+                                type="text"
+                                id="joinRoomCode"
+                                maxlength="6"
+                                placeholder="Enter 6-character room code"
+                                required
+                            >
+
+                            <button type="submit" id="joinRoomBtn" class="primary-btn">
+                                Join Room
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </section>
+
+            <!-- LOBBY SCREEN -->
+            <section id="lobbyScreen" class="screen" hidden>
+                <div class="panel lobby-panel">
+                    <div class="section-heading">
+                        <h2>Game Lobby</h2>
+                        <span id="lobbyPlayerCount">0/10 Players</span>
+                    </div>
+
+                    <div class="room-code-box">
+                        <span>ROOM CODE</span>
+                        <strong id="roomCodeDisplay">------</strong>
+
+                        <button
+                            type="button"
+                            id="copyRoomCodeBtn"
+                            class="secondary-btn"
+                        >
+                            Copy Code
+                        </button>
+
+                        <button
+                            type="button"
+                            id="whatsappShareBtn"
+                            class="whatsapp-btn"
+                        >
+                            Share on WhatsApp
+                        </button>
+                    </div>
+
+                    <h3>Players in the room</h3>
+                    <div id="lobbyPlayers" class="players-list"></div>
+
+                    <div id="hostSettings" class="host-settings">
+                        <h3>Host Settings</h3>
+
+                        <label for="lobbyMaxPlayers">Maximum players</label>
+                        <select id="lobbyMaxPlayers">
+                            <option value="2">2 Players</option>
+                            <option value="3">3 Players</option>
+                            <option value="4">4 Players</option>
+                            <option value="5">5 Players</option>
+                            <option value="6">6 Players</option>
+                            <option value="7">7 Players</option>
+                            <option value="8">8 Players</option>
+                            <option value="9">9 Players</option>
+                            <option value="10">10 Players</option>
+                        </select>
+
+                        <label for="lobbyStartingCards">Starting cards</label>
+                        <select id="lobbyStartingCards">
+                            <option value="7">7 Cards</option>
+                            <option value="8">8 Cards</option>
+                            <option value="9">9 Cards</option>
+                            <option value="10">10 Cards</option>
+                            <option value="11">11 Cards</option>
+                            <option value="12">12 Cards</option>
+                            <option value="13">13 Cards</option>
+                            <option value="14">14 Cards</option>
+                            <option value="15">15 Cards</option>
+                            <option value="16">16 Cards</option>
+                            <option value="17">17 Cards</option>
+                            <option value="18">18 Cards</option>
+                            <option value="19">19 Cards</option>
+                            <option value="20">20 Cards</option>
+                        </select>
+
+                        <label for="lobbyMatchMode">Match mode</label>
+                        <select id="lobbyMatchMode">
+                            <option value="points">Points</option>
+                            <option value="rounds">Fixed rounds</option>
+                        </select>
+
+                        <div id="lobbyTargetPointsGroup">
+                            <label for="lobbyTargetPoints">Target points</label>
+                            <select id="lobbyTargetPoints">
+                                <option value="100">100 Points</option>
+                                <option value="200">200 Points</option>
+                                <option value="300">300 Points</option>
+                                <option value="400">400 Points</option>
+                                <option value="500">500 Points</option>
+                                <option value="600">600 Points</option>
+                                <option value="700">700 Points</option>
+                                <option value="800">800 Points</option>
+                                <option value="900">900 Points</option>
+                                <option value="1000">1000 Points</option>
+                            </select>
+                        </div>
+
+                        <div id="lobbyTotalRoundsGroup" hidden>
+                            <label for="lobbyTotalRounds">Number of rounds</label>
+                            <select id="lobbyTotalRounds">
+                                <option value="1">1 Round</option>
+                                <option value="2">2 Rounds</option>
+                                <option value="3">3 Rounds</option>
+                                <option value="5">5 Rounds</option>
+                                <option value="10">10 Rounds</option>
+                            </select>
+                        </div>
+
+                        <button type="button" id="saveSettingsBtn" class="secondary-btn">
+                            Save Settings
+                        </button>
+                    </div>
+
+                    <div class="lobby-actions">
+                        <button type="button" id="startGameBtn" class="primary-btn">
+                            Start Game
+                        </button>
+
+                        <button type="button" id="leaveRoomBtn" class="danger-btn">
+                            Leave Room
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- GAME SCREEN -->
+            <section id="gameScreen" class="screen" hidden>
+                <div class="game-header">
+                    <div>
+                        <h2>UNO Game</h2>
+                        <p>
+                            Room:
+                            <strong id="gameRoomCode"></strong>
+                            |
+                            Round:
+                            <strong id="currentRoundDisplay">1</strong>
+                        </p>
+                    </div>
+
+                    <div id="turnIndicator" class="turn-indicator">
+                        Waiting for game...
+                    </div>
+                </div>
+
+                <div id="gamePlayers" class="game-players"></div>
+
+                <div class="game-board">
+                    <div class="deck-area">
+                        <div class="card-pile">
+                            <h3>Draw pile</h3>
+                            <button
+                                type="button"
+                                id="drawCardBtn"
+                                class="deck-card"
+                                aria-label="Draw a card"
+                            >
+                                UNO
+                            </button>
+                        </div>
+
+                        <div class="card-pile">
+                            <h3>Discard pile</h3>
+                            <div id="topDiscardCard" class="discard-card">
+                                --
+                            </div>
+                            <p>
+                                Current colour:
+                                <strong id="currentColorDisplay">--</strong>
+                            </p>
+                        </div>
+                    </div>
+
+                    <div id="gameMessage" class="game-message"></div>
+
+                    <div class="game-actions">
+                        <button type="button" id="declareUnoBtn" class="uno-btn">
+                            UNO!
+                        </button>
+
+                        <button type="button" id="voiceToggleBtn" class="secondary-btn">
+                            Voice Chat
+                        </button>
+                    </div>
+
+                    <div class="hand-section">
+                        <div class="section-heading">
+                            <h3>Your Cards</h3>
+                            <span id="handCardCount">0 Cards</span>
+                        </div>
+
+                        <div id="playerHand" class="player-hand"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- RESULTS SCREEN -->
+            <section id="resultsScreen" class="screen" hidden>
+                <div class="panel results-panel">
+                    <h2 id="resultsTitle">Round Completed</h2>
+                    <p id="roundWinnerMessage"></p>
+                    <p id="roundPointsMessage"></p>
+
+                    <h3>Remaining Cards</h3>
+                    <div id="remainingCards" class="remaining-cards"></div>
+
+                    <h3>Leaderboard</h3>
+                    <div id="leaderboard" class="leaderboard"></div>
+
+                    <div class="results-actions">
+                        <button
+                            type="button"
+                            id="nextRoundBtn"
+                            class="primary-btn"
+                        >
+                            Next Round
+                        </button>
+
+                        <button
+                            type="button"
+                            id="backHomeBtn"
+                            class="secondary-btn"
+                        >
+                            Back to Home
+                        </button>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- WILD COLOUR MODAL -->
+        <div id="wildColorModal" class="modal" hidden>
+            <div class="modal-content">
+                <h2>Choose a colour</h2>
+
+                <div class="color-options">
+                    <button
+                        type="button"
+                        class="color-choice red"
+                        data-color="red"
+                        aria-label="Red"
+                    ></button>
+
+                    <button
+                        type="button"
+                        class="color-choice blue"
+                        data-color="blue"
+                        aria-label="Blue"
+                    ></button>
+
+                    <button
+                        type="button"
+                        class="color-choice green"
+                        data-color="green"
+                        aria-label="Green"
+                    ></button>
+
+                    <button
+                        type="button"
+                        class="color-choice yellow"
+                        data-color="yellow"
+                        aria-label="Yellow"
+                    ></button>
+                </div>
+            </div>
+        </div>
+
+        <!-- NOTIFICATION -->
+        <div id="notification" class="notification" aria-live="polite"></div>
+
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,747 @@
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+:root {
+    font-family: Arial, Helvetica, sans-serif;
+    color: #f8fafc;
+    background: #111827;
+}
+
+body {
+    min-height: 100vh;
+    background:
+        radial-gradient(circle at top, #24334c, #111827 55%);
+}
+
+button,
+input,
+select {
+    font: inherit;
+}
+
+button {
+    border: none;
+    cursor: pointer;
+    border-radius: 9px;
+    padding: 12px 18px;
+    font-weight: 700;
+    color: white;
+    background: #2563eb;
+    transition: background 0.2s, transform 0.2s;
+}
+
+button:hover:not(:disabled) {
+    background: #1d4ed8;
+    transform: translateY(-1px);
+}
+
+button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+input,
+select {
+    width: 100%;
+    padding: 12px;
+    border: 1px solid #475569;
+    border-radius: 8px;
+    background: #1e293b;
+    color: white;
+    outline: none;
+}
+
+input:focus,
+select:focus {
+    border-color: #60a5fa;
+}
+
+label {
+    display: block;
+    margin: 15px 0 7px;
+    color: #cbd5e1;
+    font-size: 14px;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+.app-container {
+    width: min(1200px, 94%);
+    margin: auto;
+    padding: 20px 0 50px;
+}
+
+.app-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 15px;
+    margin-bottom: 45px;
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.brand-logo {
+    width: 65px;
+    height: 65px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: #dc2626;
+    border: 5px solid white;
+    font-size: 21px;
+    font-weight: 900;
+    transform: rotate(-10deg);
+    box-shadow: 0 5px 20px #0008;
+}
+
+.brand h1 {
+    font-size: 22px;
+}
+
+.brand p,
+.hero p,
+.lobby-heading p {
+    color: #94a3b8;
+    margin-top: 5px;
+}
+
+.connection-status {
+    padding: 8px 12px;
+    border-radius: 20px;
+    background: #7f1d1d;
+    font-size: 12px;
+}
+
+.connection-status.connected {
+    background: #166534;
+}
+
+.hero {
+    text-align: center;
+    margin-bottom: 35px;
+}
+
+.hero h2 {
+    font-size: clamp(28px, 5vw, 42px);
+    margin-bottom: 12px;
+}
+
+.home-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 25px;
+}
+
+.panel {
+    padding: 25px;
+    border: 1px solid #334155;
+    border-radius: 16px;
+    background: #1e293b;
+    box-shadow: 0 15px 35px #0003;
+}
+
+.panel h2 {
+    margin-bottom: 12px;
+}
+
+.panel form button {
+    width: 100%;
+    margin-top: 22px;
+}
+
+.secondary-btn {
+    background: #475569;
+}
+
+.secondary-btn:hover:not(:disabled) {
+    background: #64748b;
+}
+
+.lobby-panel {
+    max-width: 950px;
+    margin: auto;
+}
+
+.lobby-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 15px;
+}
+
+.room-code-box {
+    margin: 25px 0;
+    padding: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    flex-wrap: wrap;
+    background: #0f172a;
+    border: 1px dashed #64748b;
+    border-radius: 12px;
+}
+
+.room-code-box span {
+    color: #94a3b8;
+    font-size: 12px;
+}
+
+.room-code-box strong {
+    font-size: 28px;
+    letter-spacing: 5px;
+}
+
+.lobby-content {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 25px;
+}
+
+.players-list {
+    display: grid;
+    gap: 10px;
+    margin-top: 15px;
+}
+
+.player-item {
+    padding: 12px;
+    border-radius: 8px;
+    background: #334155;
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.player-item .player-role {
+    color: #fbbf24;
+    font-size: 12px;
+}
+
+.settings-panel {
+    padding: 18px;
+    background: #0f172a;
+    border-radius: 12px;
+}
+
+.settings-panel button {
+    margin-top: 18px;
+    width: 100%;
+}
+
+.lobby-actions {
+    margin-top: 25px;
+    text-align: center;
+}
+
+.lobby-actions button {
+    min-width: 180px;
+}
+
+#lobbyMessage {
+    margin-top: 12px;
+    color: #94a3b8;
+}
+
+.game-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 15px;
+    margin-bottom: 18px;
+}
+
+.game-header-actions {
+    display: flex;
+    gap: 10px;
+}
+
+.voice-status {
+    margin-bottom: 15px;
+    color: #94a3b8;
+    font-size: 13px;
+}
+
+.game-board {
+    padding: 20px;
+    border: 1px solid #334155;
+    border-radius: 18px;
+    background: #14532d;
+    box-shadow: 0 15px 40px #0005;
+}
+
+.opponents-area {
+    margin-bottom: 25px;
+}
+
+.opponents-area h3,
+.hand-heading h3 {
+    margin-bottom: 12px;
+}
+
+.game-players {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.game-player {
+    min-width: 110px;
+    padding: 12px;
+    border-radius: 10px;
+    text-align: center;
+    background: #064e3b;
+    border: 2px solid transparent;
+}
+
+.game-player.current-turn {
+    border-color: #facc15;
+    background: #166534;
+}
+
+.game-player strong {
+    display: block;
+    overflow-wrap: anywhere;
+}
+
+.game-player small {
+    display: block;
+    margin-top: 5px;
+    color: #d1fae5;
+}
+
+.turn-indicator {
+    text-align: center;
+    margin: 15px 0;
+    color: #fef08a;
+    font-weight: 700;
+}
+
+.card-table {
+    min-height: 210px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 45px;
+}
+
+.deck-area,
+.discard-area {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.deck-area span,
+.discard-area span {
+    color: #d1fae5;
+    font-size: 13px;
+}
+
+.deck-card,
+.uno-card {
+    width: 105px;
+    height: 155px;
+    border-radius: 12px;
+    border: 5px solid white;
+    box-shadow: 0 5px 12px #0006;
+    display: grid;
+    place-items: center;
+    font-size: 26px;
+    font-weight: 900;
+}
+
+.card-back {
+    background: #dc2626;
+    color: white;
+    transform: rotate(-7deg);
+}
+
+.uno-card {
+    background: #334155;
+    color: white;
+}
+
+.uno-card.red,
+.color-choice.red {
+    background: #dc2626;
+}
+
+.uno-card.blue,
+.color-choice.blue {
+    background: #2563eb;
+}
+
+.uno-card.green,
+.color-choice.green {
+    background: #16a34a;
+}
+
+.uno-card.yellow,
+.color-choice.yellow {
+    background: #eab308;
+    color: #111827;
+}
+
+.uno-card.wild,
+.uno-card.wild4 {
+    background: conic-gradient(
+        #dc2626 0deg 90deg,
+        #2563eb 90deg 180deg,
+        #eab308 180deg 270deg,
+        #16a34a 270deg 360deg
+    );
+    color: white;
+    text-shadow: 1px 2px 3px #000;
+}
+
+.pending-draw-message {
+    text-align: center;
+    padding: 12px;
+    margin: 10px auto;
+    max-width: 350px;
+    border-radius: 8px;
+    background: #7f1d1d;
+    font-weight: 700;
+}
+
+.game-actions {
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    margin: 15px 0 30px;
+}
+
+.uno-btn {
+    background: #dc2626;
+}
+
+.uno-btn:hover:not(:disabled) {
+    background: #b91c1c;
+}
+
+.hand-area {
+    padding: 18px;
+    background: #064e3b;
+    border-radius: 12px;
+}
+
+.hand-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 15px;
+}
+
+#handCount {
+    color: #bbf7d0;
+    font-size: 13px;
+}
+
+/*
+   Player cards wrap into additional rows.
+   No horizontal scrolling is required.
+*/
+.player-hand {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    overflow: visible;
+}
+
+.uno-player-card {
+    position: relative;
+    width: 75px;
+    height: 112px;
+    flex: 0 1 75px;
+    border: 4px solid white;
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    color: white;
+    font-weight: 900;
+    font-size: 20px;
+    box-shadow: 0 4px 8px #0005;
+    transition: transform 0.15s;
+}
+
+.uno-player-card:hover:not(:disabled) {
+    transform: translateY(-8px);
+}
+
+.uno-player-card small {
+    font-size: 10px;
+    text-transform: uppercase;
+}
+
+.uno-player-card.red {
+    background: #dc2626;
+}
+
+.uno-player-card.blue {
+    background: #2563eb;
+}
+
+.uno-player-card.green {
+    background: #16a34a;
+}
+
+.uno-player-card.yellow {
+    background: #eab308;
+    color: #111827;
+}
+
+.uno-player-card.wild,
+.uno-player-card.wild4 {
+    background: conic-gradient(
+        #dc2626 0deg 90deg,
+        #2563eb 90deg 180deg,
+        #eab308 180deg 270deg,
+        #16a34a 270deg 360deg
+    );
+}
+
+.uno-player-card:disabled {
+    opacity: 0.45;
+}
+
+.results-panel {
+    max-width: 850px;
+    margin: auto;
+}
+
+.results-panel h3 {
+    margin: 25px 0 12px;
+}
+
+#remainingCards,
+#leaderboard {
+    display: grid;
+    gap: 10px;
+}
+
+.result-player,
+.leaderboard-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px;
+    background: #334155;
+    border-radius: 8px;
+}
+
+#nextRoundBtn,
+#backToHomeBtn {
+    margin-top: 25px;
+}
+
+.notification {
+    position: fixed;
+    bottom: 25px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 100;
+    width: min(90%, 450px);
+    padding: 15px 18px;
+    border-radius: 10px;
+    background: #0f172a;
+    border: 1px solid #64748b;
+    box-shadow: 0 8px 25px #0007;
+    text-align: center;
+}
+
+.modal {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: #000b;
+}
+
+.modal-content {
+    width: min(100%, 350px);
+    padding: 25px;
+    text-align: center;
+    border-radius: 15px;
+    background: #1e293b;
+}
+
+.color-options {
+    display: grid;
+    grid-template-columns: repeat(2, 65px);
+    justify-content: center;
+    gap: 15px;
+    margin: 25px 0;
+}
+
+.color-choice {
+    width: 65px;
+    height: 65px;
+    border: 4px solid white;
+    border-radius: 50%;
+}
+
+.voice-status.active {
+    color: #86efac;
+}
+
+/* Tablet */
+@media (max-width: 768px) {
+    .home-grid,
+    .lobby-content {
+        grid-template-columns: 1fr;
+    }
+
+    .app-header {
+        margin-bottom: 30px;
+    }
+
+    .game-board {
+        padding: 12px;
+    }
+
+    .card-table {
+        min-height: 175px;
+        gap: 30px;
+    }
+
+    .deck-card,
+    .uno-card {
+        width: 85px;
+        height: 130px;
+    }
+
+    .uno-player-card {
+        width: 68px;
+        height: 102px;
+        flex-basis: 68px;
+    }
+}
+
+/* Mobile */
+@media (max-width: 480px) {
+    .app-container {
+        width: 96%;
+        padding-top: 12px;
+    }
+
+    .brand-logo {
+        width: 50px;
+        height: 50px;
+        font-size: 17px;
+    }
+
+    .brand h1 {
+        font-size: 17px;
+    }
+
+    .brand p {
+        font-size: 11px;
+    }
+
+    .connection-status {
+        font-size: 10px;
+        padding: 7px;
+    }
+
+    .panel {
+        padding: 18px;
+    }
+
+    .lobby-heading,
+    .game-header {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .room-code-box {
+        gap: 12px;
+    }
+
+    .room-code-box strong {
+        font-size: 23px;
+    }
+
+    .game-header-actions {
+        width: 100%;
+    }
+
+    .game-header-actions button {
+        flex: 1;
+    }
+
+    .game-player {
+        min-width: 85px;
+        padding: 9px;
+        font-size: 12px;
+    }
+
+    .card-table {
+        min-height: 155px;
+        gap: 22px;
+    }
+
+    .deck-card,
+    .uno-card {
+        width: 75px;
+        height: 115px;
+        font-size: 21px;
+    }
+
+    .game-actions button {
+        flex: 1;
+        padding: 12px 8px;
+    }
+
+    .hand-area {
+        padding: 12px 8px;
+    }
+
+    .player-hand {
+        gap: 8px;
+    }
+
+    .uno-player-card {
+        width: 58px;
+        height: 88px;
+        flex-basis: 58px;
+        border-width: 3px;
+        font-size: 16px;
+    }
+
+    .uno-player-card small {
+        font-size: 9px;
+    }
+}
+
+.whatsapp-btn {
+    background: #16a34a;
+    color: white;
+}
+
+.whatsapp-btn:hover:not(:disabled) {
+    background: #15803d;
+}
