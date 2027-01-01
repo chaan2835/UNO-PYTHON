@@ -393,6 +393,15 @@
                 );
                 break;
 
+            case "uno_penalty":
+                notify(
+                    String(data.player_id) === String(playerId)
+                        ? `You didn't call UNO! You drew ${data.penalty_cards} cards.`
+                        : `${data.player_name || "A player"} didn't call UNO ` +
+                          `and drew ${data.penalty_cards} cards.`
+                );
+                break;
+
             case "uno_caught":
                 if (String(data.caught_player_id) === String(playerId)) {
                     notify(
@@ -729,15 +738,6 @@
         // Show the turn in the browser tab too.
         document.title = isMyTurn ? "\u25B6 Your turn \u00B7 UNO" : BASE_TITLE;
 
-        if ($("directionIndicator")) {
-            const clockwise = game.direction !== -1;
-            $("directionIndicator").textContent = clockwise ? "\u21BB" : "\u21BA";
-            $("directionIndicator").classList.toggle("reversed", !clockwise);
-            $("directionIndicator").title = clockwise
-                ? "Play goes left to right"
-                : "Play goes right to left";
-        }
-
         if ($("deckCount")) {
             $("deckCount").textContent =
                 typeof game.deck_count === "number" ? `(${game.deck_count})` : "";
@@ -799,21 +799,6 @@
                     item.appendChild(called);
                 }
 
-                if (
-                    !isMe &&
-                    cardCount === 1 &&
-                    !declared.has(String(player.id))
-                ) {
-                    const catchBtn = document.createElement("button");
-                    catchBtn.type = "button";
-                    catchBtn.className = "catch-btn";
-                    catchBtn.textContent = "Catch! No UNO";
-                    catchBtn.addEventListener("click", () => {
-                        sendAction("catch_uno", { target_id: player.id });
-                    });
-                    item.appendChild(catchBtn);
-                }
-
                 playersContainer.appendChild(item);
             });
         }
@@ -845,6 +830,12 @@
 
             $("unoBtn").disabled = alreadyCalled || !canCall;
             $("unoBtn").textContent = alreadyCalled ? "UNO called" : "UNO!";
+
+            // Two cards on your turn: call UNO before playing, or draw 2.
+            $("unoBtn").classList.toggle(
+                "uno-ready",
+                !alreadyCalled && isMyTurn && myHand.length === 2
+            );
         }
 
         renderHand();

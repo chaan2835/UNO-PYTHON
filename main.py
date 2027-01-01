@@ -351,6 +351,17 @@ async def handle_action(websocket, room, player_id, message):
                 "card": result["played_card"],
             },
         )
+
+        if result.get("uno_penalty"):
+            await manager.broadcast_event(
+                room.code,
+                "uno_penalty",
+                {
+                    "player_id": player_id,
+                    "player_name": player_name(room, player_id),
+                    "penalty_cards": result["uno_penalty"],
+                },
+            )
         return
 
     if action == "draw_card":

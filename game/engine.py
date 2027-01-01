@@ -273,6 +273,11 @@ class UnoGame:
         if len(player["hand"]) != 1:
             self.uno_declared.discard(player_id)
 
+        # Down to one card without calling UNO: automatic penalty.
+        uno_penalty = 0
+        if len(player["hand"]) == 1 and player_id not in self.uno_declared:
+            uno_penalty = len(self._draw_cards(player, UNO_PENALTY_CARDS))
+
         if card["value"] in ("wild", "wild4"):
             self.current_color = chosen_color
         else:
@@ -299,6 +304,7 @@ class UnoGame:
             "played_card": card,
             "round_over": self.round_over,
             "winner_id": self.winner_id,
+            "uno_penalty": uno_penalty,
         }
 
     def _apply_card_effect(self, card):
