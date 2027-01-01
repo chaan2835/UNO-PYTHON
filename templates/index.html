@@ -20,7 +20,7 @@
     <meta property="og:image:height" content="630">
     <meta property="og:image:alt" content="UNO Multiplayer">
     <meta name="twitter:card" content="summary_large_image">
-    <link rel="stylesheet" href="/static/style.css?v=20270103-2">
+    <link rel="stylesheet" href="/static/style.css?v=20270104-1">
 </head>
 <body>
     <div class="app-container">
@@ -297,7 +297,13 @@
 
                 <div id="gamePlayers" class="game-players"></div>
 
+                <div id="turnSplash" class="turn-splash" hidden aria-hidden="true">
+                    <span>YOUR TURN!</span>
+                </div>
+
                 <div class="game-board">
+                    <div class="turn-ribbon" aria-hidden="true">&#9733; YOUR TURN &#9733;</div>
+
                     <div class="table-felt">
                         <div class="pile">
                             <button
@@ -440,6 +446,6 @@
 
     </div>
 
-    <script src="/static/app.js?v=20270103-2"></script>
+    <script src="/static/app.js?v=20270104-1"></script>
 </body>
 </html>

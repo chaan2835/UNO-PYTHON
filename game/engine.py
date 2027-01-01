@@ -10,7 +10,7 @@ CARD_VALUES = (
     + ["skip", "reverse", "draw2"]
 )
 
-UNO_PENALTY_CARDS = 2
+UNO_PENALTY_CARDS = 1
 
 CARD_POINTS = {
     "skip": 20,

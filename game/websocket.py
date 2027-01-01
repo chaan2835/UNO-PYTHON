@@ -144,6 +144,20 @@ class ConnectionManager:
             except Exception:
                 self.disconnect(connection)
 
+    async def send_bytes_to_players(self, room_code, player_ids, data):
+        """Send a binary message (voice audio) to the given players."""
+        room_code = room_code.upper()
+
+        for connection, info in list(self.connection_info.items()):
+            if (
+                info["room_code"] == room_code
+                and info["player_id"] in player_ids
+            ):
+                try:
+                    await connection.send_bytes(data)
+                except Exception:
+                    self.disconnect(connection)
+
     async def broadcast_event(self, room_code, event, data=None):
         await self.broadcast(
             room_code,

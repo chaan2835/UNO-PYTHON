@@ -38,7 +38,6 @@
 
     const SESSION_KEY = "uno-session";
     const MAX_RECONNECT_ATTEMPTS = 10;
-    const ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
 
     let socket = null;
     let roomCode = null;
@@ -58,12 +57,8 @@
 
     const BASE_TITLE = document.title;
 
-    // Voice chat state
-    let iceServers = ICE_SERVERS;
-    let hasTurnRelay = false;
+    // Voice chat state (details in the VOICE section)
     let voiceActive = false;
-    let localStream = null;
-    const voicePeers = new Map(); // player id -> { pc, audio, pendingCandidates }
 
     const screens = [
         "homeScreen",
@@ -247,6 +242,9 @@
 
             socket = ws;
 
+            // Voice frames arrive as binary messages.
+            ws.binaryType = "arraybuffer";
+
             let settled = false;
 
             ws.onopen = () => {
@@ -260,13 +258,17 @@
                 // The server drops voice membership on disconnect,
                 // so rejoin voice after a reconnect.
                 if (voiceActive) {
-                    closeAllVoicePeers();
                     sendAction("voice_join");
                 }
             };
 
             ws.onmessage = event => {
                 if (ws !== socket) return;
+
+                if (event.data instanceof ArrayBuffer) {
+                    handleVoiceFrame(event.data);
+                    return;
+                }
 
                 let message;
 
@@ -417,23 +419,30 @@
                 break;
 
             case "voice_peers":
+                // Sent to us when we join: everyone already in voice.
+                voiceMembers.clear();
+                if (voiceActive) voiceMembers.add(playerId);
                 (message.peers || []).forEach(peer => {
-                    callVoicePeer(peer.player_id);
+                    voiceMembers.add(peer.player_id);
                 });
                 updateVoiceUi();
+                renderState();
                 break;
 
             case "voice_peer_joined":
-                // The new member sends us an offer; nothing to do yet.
+                voiceMembers.add(message.player_id);
+                if (voiceActive) {
+                    notify(`${playerNameById(message.player_id)} joined voice.`);
+                }
+                updateVoiceUi();
+                renderState();
                 break;
 
             case "voice_peer_left":
-                closeVoicePeer(data.player_id);
+                voiceMembers.delete(data.player_id);
+                remoteVoices.delete(data.player_id);
                 updateVoiceUi();
-                break;
-
-            case "voice_signal":
-                handleVoiceSignal(message.player_id, message.signal);
+                renderState();
                 break;
 
             default:
@@ -567,6 +576,7 @@
 
         if (roomState.status !== "playing") {
             document.title = BASE_TITLE;
+            wasMyTurn = false;
         }
 
         if (roomState.status === "waiting") {
@@ -729,6 +739,13 @@
             $("gameScreen").classList.toggle("my-turn", isMyTurn);
         }
 
+        // Announce the moment the turn becomes yours.
+        if (isMyTurn && !wasMyTurn) {
+            announceMyTurn();
+        }
+
+        wasMyTurn = isMyTurn;
+
         if ($("handTitle")) {
             $("handTitle").textContent = isMyTurn
                 ? (awaitingDecision ? "Play the card you drew or keep it" : "Your turn: pick a card")
@@ -761,11 +778,20 @@
                 if (isMe) item.classList.add("my-player");
                 if (!player.connected) item.classList.add("offline");
                 if (isCurrentTurn) item.setAttribute("aria-current", "true");
+                if (voiceMembers.has(player.id)) item.classList.add("in-voice");
+                if (isSpeaking(player.id)) item.classList.add("speaking");
 
                 const avatar = makeSpan(
                     "player-avatar",
                     (player.name || "?").trim().charAt(0).toUpperCase()
                 );
+
+                if (voiceMembers.has(player.id)) {
+                    const mic = makeSpan("voice-badge", "\uD83C\uDFA4"); // 🎤
+                    mic.title = "In voice chat";
+                    avatar.appendChild(mic);
+                }
+
                 item.appendChild(avatar);
 
                 const name = document.createElement("strong");
@@ -844,6 +870,74 @@
     // --------------------------------------------------
     // TOP CARD
     // --------------------------------------------------
+
+    // --------------------------------------------------
+    // YOUR-TURN ANNOUNCEMENT
+    // --------------------------------------------------
+
+    let wasMyTurn = false;
+    let splashTimer = null;
+    let chimeCtx = null;
+
+    function announceMyTurn() {
+        const splash = $("turnSplash");
+
+        if (splash) {
+            splash.hidden = false;
+            splash.classList.remove("show");
+            void splash.offsetWidth; // restart the animation
+            splash.classList.add("show");
+
+            clearTimeout(splashTimer);
+            splashTimer = setTimeout(() => {
+                splash.hidden = true;
+                splash.classList.remove("show");
+            }, 1700);
+        }
+
+        playTurnChime();
+
+        if (navigator.vibrate) {
+            navigator.vibrate([120, 60, 120]);
+        }
+    }
+
+    // Short two-note chime. Browsers only allow sound after the player
+    // has clicked something on the page, which they will have by now.
+    function playTurnChime() {
+        try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+
+            if (!AudioCtx) return;
+
+            chimeCtx = chimeCtx || new AudioCtx();
+
+            if (chimeCtx.state === "suspended") {
+                chimeCtx.resume().catch(() => {});
+            }
+
+            const start = chimeCtx.currentTime + 0.02;
+
+            [[880, 0], [1318.5, 0.14]].forEach(([frequency, offset]) => {
+                const osc = chimeCtx.createOscillator();
+                const gain = chimeCtx.createGain();
+
+                osc.type = "sine";
+                osc.frequency.value = frequency;
+
+                gain.gain.setValueAtTime(0.0001, start + offset);
+                gain.gain.exponentialRampToValueAtTime(0.25, start + offset + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.35);
+
+                osc.connect(gain);
+                gain.connect(chimeCtx.destination);
+                osc.start(start + offset);
+                osc.stop(start + offset + 0.4);
+            });
+        } catch {
+            // Sound is optional.
+        }
+    }
 
     let lastTopCardId = null;
 
@@ -1157,6 +1251,8 @@
         showScreen("homeScreen");
         document.title = BASE_TITLE;
         lastTopCardId = null;
+        wasMyTurn = false;
+        voiceMembers.clear();
 
         if ($("colorModal")) {
             $("colorModal").hidden = true;
@@ -1383,8 +1479,63 @@
     }
 
     // --------------------------------------------------
-    // VOICE (WebRTC audio, one connection per other player)
+    // VOICE
+    // Audio goes through the game server on the same WebSocket as the
+    // game, so it works on any network that can play the game (no
+    // peer-to-peer connection or TURN relay needed).
+    //
+    // Frame format: 40 ms of 16 kHz mono audio, 8-bit mu-law (640 bytes).
+    // The server prefixes each frame with the sender's 36-char player id.
     // --------------------------------------------------
+
+    const VOICE_RATE = 16000;
+    const VOICE_ID_BYTES = 36;
+    const VOICE_JITTER_SECONDS = 0.12;  // buffer to smooth network jitter
+    const VOICE_MAX_DELAY_SECONDS = 0.6; // drop backlog beyond this
+    const VOICE_SILENCE_RMS = 0.012;    // below this we don't send
+    const VOICE_HANGOVER_MS = 350;      // keep sending briefly after speech
+
+    const MULAW_DECODE = (() => {
+        const table = new Float32Array(256);
+
+        for (let i = 0; i < 256; i++) {
+            const u = ~i & 0xff;
+            const sign = u & 0x80;
+            const exponent = (u >> 4) & 0x07;
+            const mantissa = u & 0x0f;
+            const magnitude = (((mantissa << 3) + 0x84) << exponent) - 0x84;
+            table[i] = (sign ? -magnitude : magnitude) / 32768;
+        }
+
+        return table;
+    })();
+
+    function muLawEncode(sample) {
+        let value = Math.round(Math.max(-1, Math.min(1, sample)) * 32767);
+        const sign = value < 0 ? 0x80 : 0;
+
+        if (sign) value = -value;
+        value = Math.min(value, 32635) + 0x84;
+
+        let exponent = 7;
+        for (let mask = 0x4000; (value & mask) === 0 && exponent > 0; mask >>= 1) {
+            exponent -= 1;
+        }
+
+        const mantissa = (value >> (exponent + 3)) & 0x0f;
+        return ~(sign | (exponent << 4) | mantissa) & 0xff;
+    }
+
+    let voiceCtx = null;
+    let micStream = null;
+    let micSource = null;
+    let captureNode = null;
+    let captureSink = null;
+    let lastSpeechAt = 0;
+    const voiceMembers = new Set();       // player ids currently in voice
+    const remoteVoices = new Map();       // player id -> { nextTime }
+    const speakingUntil = new Map();      // player id -> timestamp (ms)
+    const voiceTextDecoder = new TextDecoder();
 
     function updateVoiceUi() {
         const button = $("voiceToggleBtn");
@@ -1392,52 +1543,82 @@
 
         if (button) {
             button.textContent = voiceActive ? "Leave Voice" : "Join Voice";
+            button.classList.toggle("voice-on", voiceActive);
         }
 
         if (!status) return;
 
+        const others = [...voiceMembers]
+            .filter(id => String(id) !== String(playerId))
+            .map(playerNameById);
+
         if (!voiceActive) {
-            status.textContent = "Voice chat is off";
+            status.textContent = others.length
+                ? `In voice: ${others.join(", ")}. Press Join Voice to talk.`
+                : "Voice chat is off";
             return;
         }
 
-        const connected = [...voicePeers.values()].filter(
-            entry => entry.pc.connectionState === "connected"
-        ).length;
-
-        status.textContent = voicePeers.size
-            ? `Voice on: ${connected} of ${voicePeers.size} connected`
+        status.textContent = others.length
+            ? `Voice on with ${others.join(", ")}. Use headphones to avoid echo.`
             : "Voice on: waiting for others to join voice";
     }
 
     async function startVoice() {
         if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-            notify("Voice chat needs HTTPS (or localhost) and a browser with microphone support.");
+            notify("Voice chat needs HTTPS and a browser with microphone support.");
             return;
         }
 
-        // Load STUN/TURN servers configured on the server.
-        try {
-            const config = await apiRequest("/api/ice-servers");
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
 
-            if (Array.isArray(config.ice_servers) && config.ice_servers.length) {
-                iceServers = config.ice_servers;
-                hasTurnRelay = Boolean(config.has_turn);
-            }
-        } catch {
-            iceServers = ICE_SERVERS;
-            hasTurnRelay = false;
+        if (!AudioCtx || !window.AudioWorkletNode) {
+            notify("This browser does not support voice chat. Try Chrome, Edge, Firefox or Safari.");
+            return;
         }
 
+        // Create the audio context inside the click so browsers allow sound.
+        voiceCtx = new AudioCtx();
+
         try {
-            localStream = await navigator.mediaDevices.getUserMedia({
-                audio: { echoCancellation: true, noiseSuppression: true },
+            micStream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    autoGainControl: true,
+                    channelCount: 1
+                },
                 video: false
             });
-        } catch {
-            notify("Microphone access was blocked.");
+
+            await voiceCtx.audioWorklet.addModule("/static/voice-worklet.js?v=1");
+
+            if (voiceCtx.state === "suspended") {
+                await voiceCtx.resume();
+            }
+        } catch (error) {
+            console.error("Voice start failed:", error);
+            notify(
+                error && error.name === "NotAllowedError"
+                    ? "Microphone access was blocked. Allow the microphone and try again."
+                    : "Could not start voice chat on this device."
+            );
+            stopVoice(false);
             return;
         }
+
+        micSource = voiceCtx.createMediaStreamSource(micStream);
+        captureNode = new AudioWorkletNode(voiceCtx, "voice-capture");
+        captureNode.port.onmessage = event => sendVoiceFrame(event.data);
+
+        // The worklet must be connected to run; a muted sink keeps the
+        // microphone from playing back through the speakers.
+        captureSink = voiceCtx.createGain();
+        captureSink.gain.value = 0;
+
+        micSource.connect(captureNode);
+        captureNode.connect(captureSink);
+        captureSink.connect(voiceCtx.destination);
 
         voiceActive = true;
 
@@ -1446,6 +1627,7 @@
             return;
         }
 
+        voiceMembers.add(playerId);
         updateVoiceUi();
     }
 
@@ -1454,13 +1636,34 @@
             sendAction("voice_leave");
         }
 
-        closeAllVoicePeers();
-
-        if (localStream) {
-            localStream.getTracks().forEach(track => track.stop());
-            localStream = null;
+        if (captureNode) {
+            captureNode.port.onmessage = null;
+            captureNode.disconnect();
+            captureNode = null;
         }
 
+        if (micSource) {
+            micSource.disconnect();
+            micSource = null;
+        }
+
+        if (captureSink) {
+            captureSink.disconnect();
+            captureSink = null;
+        }
+
+        if (micStream) {
+            micStream.getTracks().forEach(track => track.stop());
+            micStream = null;
+        }
+
+        if (voiceCtx) {
+            voiceCtx.close().catch(() => {});
+            voiceCtx = null;
+        }
+
+        remoteVoices.clear();
+        voiceMembers.delete(playerId);
         voiceActive = false;
         updateVoiceUi();
     }
@@ -1473,157 +1676,105 @@
         }
     }
 
-    function sendVoiceSignal(targetId, signal) {
-        sendAction("voice_signal", { target_id: targetId, signal });
+    function sendVoiceFrame(samples) {
+        if (!voiceActive || !socket || socket.readyState !== WebSocket.OPEN) {
+            return;
+        }
+
+        // Skip silence to save bandwidth, with a short hangover so
+        // word endings aren't clipped.
+        let energy = 0;
+        for (let i = 0; i < samples.length; i++) {
+            energy += samples[i] * samples[i];
+        }
+
+        const rms = Math.sqrt(energy / samples.length);
+        const now = performance.now();
+
+        if (rms >= VOICE_SILENCE_RMS) {
+            lastSpeechAt = now;
+        } else if (now - lastSpeechAt > VOICE_HANGOVER_MS) {
+            return;
+        }
+
+        const encoded = new Uint8Array(samples.length);
+        for (let i = 0; i < samples.length; i++) {
+            encoded[i] = muLawEncode(samples[i]);
+        }
+
+        socket.send(encoded.buffer);
+        markSpeaking(playerId);
     }
 
-    function createVoicePeer(peerId) {
-        closeVoicePeer(peerId);
+    function handleVoiceFrame(buffer) {
+        if (!voiceActive || !voiceCtx || buffer.byteLength <= VOICE_ID_BYTES) {
+            return;
+        }
 
-        const pc = new RTCPeerConnection({ iceServers });
-        const audio = document.createElement("audio");
+        const bytes = new Uint8Array(buffer);
+        const senderId = voiceTextDecoder.decode(bytes.subarray(0, VOICE_ID_BYTES));
+        const payload = bytes.subarray(VOICE_ID_BYTES);
 
-        audio.autoplay = true;
-        audio.playsInline = true;
-        audio.hidden = true;
-        document.body.appendChild(audio);
+        const audioBuffer = voiceCtx.createBuffer(1, payload.length, VOICE_RATE);
+        const channel = audioBuffer.getChannelData(0);
 
-        const entry = { pc, audio, pendingCandidates: [] };
-        voicePeers.set(peerId, entry);
+        for (let i = 0; i < payload.length; i++) {
+            channel[i] = MULAW_DECODE[payload[i]];
+        }
 
-        localStream.getTracks().forEach(track => {
-            pc.addTrack(track, localStream);
-        });
+        // Schedule frames back-to-back per speaker, with a small jitter
+        // buffer; reset if we fall behind or build up too much delay.
+        const now = voiceCtx.currentTime;
+        const speaker = remoteVoices.get(senderId) || { nextTime: 0 };
 
-        pc.onicecandidate = event => {
-            if (event.candidate) {
-                sendVoiceSignal(peerId, {
-                    type: "candidate",
-                    candidate: event.candidate.toJSON()
-                });
+        if (
+            speaker.nextTime < now + 0.02 ||
+            speaker.nextTime > now + VOICE_MAX_DELAY_SECONDS
+        ) {
+            speaker.nextTime = now + VOICE_JITTER_SECONDS;
+        }
+
+        const source = voiceCtx.createBufferSource();
+        source.buffer = audioBuffer;
+        source.connect(voiceCtx.destination);
+        source.start(speaker.nextTime);
+
+        speaker.nextTime += audioBuffer.duration;
+        remoteVoices.set(senderId, speaker);
+
+        markSpeaking(senderId);
+    }
+
+    // Light up a player's seat while they talk.
+    function markSpeaking(id) {
+        const until = performance.now() + 400;
+        const wasSpeaking = (speakingUntil.get(id) || 0) > performance.now();
+
+        speakingUntil.set(id, until);
+
+        if (!wasSpeaking) {
+            applySpeakingClass(id, true);
+        }
+
+        setTimeout(() => {
+            if ((speakingUntil.get(id) || 0) <= performance.now()) {
+                applySpeakingClass(id, false);
             }
-        };
-
-        pc.ontrack = event => {
-            audio.srcObject = event.streams[0];
-            audio.play().catch(() => {
-                // Autoplay can be blocked until the user interacts.
-            });
-        };
-
-        pc.onconnectionstatechange = () => {
-            if (pc.connectionState === "failed") {
-                notify(
-                    hasTurnRelay
-                        ? `Voice connection to ${playerNameById(peerId)} failed.`
-                        : `Voice connection to ${playerNameById(peerId)} failed. ` +
-                          "Your networks block direct audio; a TURN relay server is needed."
-                );
-            }
-
-            updateVoiceUi();
-        };
-
-        return entry;
+        }, 450);
     }
 
-    function closeVoicePeer(peerId) {
-        const entry = voicePeers.get(peerId);
+    function applySpeakingClass(id, speaking) {
+        const seat = document.querySelector(
+            `.game-player[data-player-id="${CSS.escape(String(id))}"]`
+        );
 
-        if (!entry) return;
-
-        entry.pc.onicecandidate = null;
-        entry.pc.ontrack = null;
-        entry.pc.onconnectionstatechange = null;
-        entry.pc.close();
-        entry.audio.srcObject = null;
-        entry.audio.remove();
-
-        voicePeers.delete(peerId);
-    }
-
-    function closeAllVoicePeers() {
-        [...voicePeers.keys()].forEach(closeVoicePeer);
-    }
-
-    // The player who joins voice calls everyone already in it.
-    async function callVoicePeer(peerId) {
-        if (!voiceActive || !localStream) return;
-
-        try {
-            const { pc } = createVoicePeer(peerId);
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-
-            sendVoiceSignal(peerId, {
-                type: "offer",
-                sdp: pc.localDescription.sdp
-            });
-        } catch (error) {
-            console.error("Voice offer failed:", error);
-            closeVoicePeer(peerId);
+        if (seat) {
+            seat.classList.toggle("speaking", speaking);
         }
     }
 
-    async function flushCandidates(entry) {
-        const queued = entry.pendingCandidates.splice(0);
-
-        for (const candidate of queued) {
-            try {
-                await entry.pc.addIceCandidate(candidate);
-            } catch (error) {
-                console.warn("Could not add ICE candidate:", error);
-            }
-        }
-    }
-
-    async function handleVoiceSignal(fromId, signal) {
-        if (!voiceActive || !localStream || !signal) return;
-
-        try {
-            if (signal.type === "offer") {
-                const entry = createVoicePeer(fromId);
-
-                await entry.pc.setRemoteDescription({
-                    type: "offer",
-                    sdp: signal.sdp
-                });
-                await flushCandidates(entry);
-
-                const answer = await entry.pc.createAnswer();
-                await entry.pc.setLocalDescription(answer);
-
-                sendVoiceSignal(fromId, {
-                    type: "answer",
-                    sdp: entry.pc.localDescription.sdp
-                });
-                updateVoiceUi();
-                return;
-            }
-
-            const entry = voicePeers.get(fromId);
-
-            if (!entry) return;
-
-            if (signal.type === "answer") {
-                await entry.pc.setRemoteDescription({
-                    type: "answer",
-                    sdp: signal.sdp
-                });
-                await flushCandidates(entry);
-                return;
-            }
-
-            if (signal.type === "candidate" && signal.candidate) {
-                if (entry.pc.remoteDescription) {
-                    await entry.pc.addIceCandidate(signal.candidate);
-                } else {
-                    entry.pendingCandidates.push(signal.candidate);
-                }
-            }
-        } catch (error) {
-            console.error("Voice signal failed:", error);
-        }
+    function isSpeaking(id) {
+        return (speakingUntil.get(id) || 0) > performance.now();
     }
 
     // --------------------------------------------------

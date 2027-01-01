@@ -1,5 +1,6 @@
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -142,39 +143,6 @@ async def health():
         "application": "UNO Python",
         "active_rooms": len(ROOMS),
     }
-
-
-@app.get("/api/ice-servers")
-async def api_ice_servers():
-    """
-    WebRTC servers for voice chat. STUN alone fails on many mobile
-    and office networks, so a TURN relay can be configured through
-    environment variables (set them in the Render dashboard):
-
-      TURN_URLS        comma-separated, e.g.
-                       turn:global.relay.metered.ca:80,
-                       turns:global.relay.metered.ca:443?transport=tcp
-      TURN_USERNAME
-      TURN_CREDENTIAL
-    """
-    servers = [{"urls": ["stun:stun.l.google.com:19302"]}]
-
-    turn_urls = [
-        url.strip()
-        for url in os.environ.get("TURN_URLS", "").split(",")
-        if url.strip()
-    ]
-    username = os.environ.get("TURN_USERNAME", "")
-    credential = os.environ.get("TURN_CREDENTIAL", "")
-
-    if turn_urls and username and credential:
-        servers.append({
-            "urls": turn_urls,
-            "username": username,
-            "credential": credential,
-        })
-
-    return {"ice_servers": servers, "has_turn": len(servers) > 1}
 
 
 @app.post("/api/rooms")
@@ -541,30 +509,38 @@ async def handle_action(websocket, room, player_id, message):
         await leave_voice(room, player_id)
         return
 
-    if action == "voice_signal":
-        target_id = data.get("target_id")
-        signal = data.get("signal")
+    await send_error(websocket, "Unknown action.")
 
-        if not target_id or not isinstance(signal, dict):
-            raise ValueError("Invalid voice signal.")
 
-        members = voice_members.get(room.code, set())
+# Largest voice frame accepted (40 ms of 16 kHz mu-law is 640 bytes).
+MAX_VOICE_FRAME_BYTES = 2048
 
-        if player_id not in members or target_id not in members:
-            raise ValueError("Voice participant is not connected.")
 
-        await manager.send_to_player(
-            room.code,
-            target_id,
-            {
-                "type": "voice_signal",
-                "player_id": player_id,
-                "signal": signal,
-            },
-        )
+async def relay_voice(room, player_id, frame):
+    """
+    Forward a voice frame to everyone else in the room's voice chat,
+    prefixed with the sender's player id so clients can mix speakers.
+    """
+    if not frame or len(frame) > MAX_VOICE_FRAME_BYTES:
         return
 
-    await send_error(websocket, "Unknown action.")
+    members = voice_members.get(room.code)
+
+    if not members or player_id not in members:
+        return
+
+    listeners = members - {player_id}
+
+    if not listeners:
+        return
+
+    sender = player_id.encode("ascii", "ignore")
+
+    # Player ids are 36-character UUID strings.
+    if len(sender) != 36:
+        return
+
+    await manager.send_bytes_to_players(room.code, listeners, sender + frame)
 
 
 @app.websocket("/ws/{room_code}/{player_id}")
@@ -595,7 +571,21 @@ async def websocket_endpoint(
 
     try:
         while True:
-            message = await websocket.receive_json()
+            event = await websocket.receive()
+
+            if event["type"] == "websocket.disconnect":
+                break
+
+            # Binary messages are voice audio; text messages are actions.
+            if event.get("bytes") is not None:
+                await relay_voice(room, player_id, event["bytes"])
+                continue
+
+            try:
+                message = json.loads(event.get("text") or "")
+            except ValueError:
+                await send_error(websocket, "Invalid message.")
+                continue
 
             if not isinstance(message, dict):
                 await send_error(websocket, "Invalid message.")
