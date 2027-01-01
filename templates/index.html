@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>UNO Multiplayer</title>
-    <link rel="stylesheet" href="/static/style.css?v=20261231-4">
+    <link rel="stylesheet" href="/static/style.css?v=20270101-1">
 </head>
 <body>
     <div class="app-container">
@@ -311,14 +311,24 @@
                     <div id="gameMessage" class="game-message"></div>
 
                     <div class="game-actions">
+                        <button type="button" id="keepCardBtn" class="secondary-btn" hidden>
+                            Keep Card
+                        </button>
+
                         <button type="button" id="declareUnoBtn" class="uno-btn">
                             UNO!
                         </button>
 
                         <button type="button" id="voiceToggleBtn" class="secondary-btn">
-                            Voice Chat
+                            Join Voice
+                        </button>
+
+                        <button type="button" id="gameLeaveBtn" class="danger-btn">
+                            Leave Game
                         </button>
                     </div>
+
+                    <p id="voiceStatus" class="voice-status">Voice chat is off</p>
 
                     <div class="hand-section">
                         <div class="section-heading">
@@ -399,6 +409,10 @@
                         aria-label="Yellow"
                     ></button>
                 </div>
+
+                <button type="button" id="cancelColorBtn" class="secondary-btn">
+                    Cancel
+                </button>
             </div>
         </div>
 
@@ -407,6 +421,6 @@
 
     </div>
 
-    <script src="/static/app.js?v=20261231-4"></script>
+    <script src="/static/app.js?v=20270101-1"></script>
 </body>
 </html>

@@ -1,5 +1,8 @@
 
+import asyncio
+import logging
 import os
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
@@ -8,17 +11,73 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
 
-from game.rooms import create_room, get_room, ROOMS
+from game.rooms import create_room, get_room, delete_room, ROOMS
 from game.websocket import manager
 
 
+logger = logging.getLogger("uno")
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# How long an offline player's turn waits before it is auto-played.
+OFFLINE_TURN_GRACE_SECONDS = 20
+
+# Rooms with nobody connected are deleted after this long.
+ROOM_IDLE_SECONDS = 30 * 60
+ROOM_CLEANUP_INTERVAL_SECONDS = 60
 
 templates = Jinja2Templates(
     directory=os.path.join(BASE_DIR, "templates")
 )
 
-app = FastAPI(title="UNO Multiplayer Game")
+# Players currently participating in voice chat.
+voice_members = {}
+
+# Room code -> pending offline-turn timer.
+offline_turn_tasks = {}
+
+
+# --------------------------------------------------
+# ROOM LIFECYCLE
+# --------------------------------------------------
+
+def discard_room(room_code):
+    """Delete a room and everything the server keeps for it."""
+    delete_room(room_code)
+    voice_members.pop(room_code, None)
+
+    task = offline_turn_tasks.pop(room_code, None)
+    if task:
+        task.cancel()
+
+
+async def cleanup_idle_rooms():
+    while True:
+        await asyncio.sleep(ROOM_CLEANUP_INTERVAL_SECONDS)
+
+        now = time.monotonic()
+
+        for code, room in list(ROOMS.items()):
+            has_connections = bool(manager.active_connections.get(code))
+
+            if has_connections:
+                continue
+
+            if room.is_empty() or now - room.last_active > ROOM_IDLE_SECONDS:
+                discard_room(code)
+                logger.info("Deleted idle room %s", code)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    cleanup_task = asyncio.create_task(cleanup_idle_rooms())
+    try:
+        yield
+    finally:
+        cleanup_task.cancel()
+
+
+app = FastAPI(title="UNO Multiplayer Game", lifespan=lifespan)
 
 app.mount(
     "/static",
@@ -26,9 +85,10 @@ app.mount(
     name="static",
 )
 
-# Players currently participating in voice chat.
-voice_members = {}
 
+# --------------------------------------------------
+# HTTP ROUTES
+# --------------------------------------------------
 
 @app.get("/", response_class=HTMLResponse)
 async def home(request: Request):
@@ -79,6 +139,7 @@ async def api_join_room(room_code: str, data: dict):
     try:
         room = get_room(room_code)
         player = room.add_player(data.get("name", ""))
+        room.touch()
 
         return {
             "success": True,
@@ -102,6 +163,73 @@ async def api_room_details(room_code: str):
         raise HTTPException(status_code=404, detail=str(error))
 
 
+# --------------------------------------------------
+# OFFLINE TURN HANDLING
+# --------------------------------------------------
+
+def schedule_offline_turn_check(room):
+    """
+    If the current player is offline, auto-play their turn after a
+    grace period so the game does not freeze. Reconnecting in time
+    cancels it.
+    """
+    existing = offline_turn_tasks.pop(room.code, None)
+    if existing and existing is not asyncio.current_task():
+        existing.cancel()
+
+    if room.status != "playing" or not room.game or room.game.round_over:
+        return
+
+    current_id = room.game.get_current_player()["id"]
+
+    try:
+        current = room.get_player(current_id)
+    except ValueError:
+        return
+
+    if current["connected"]:
+        return
+
+    offline_turn_tasks[room.code] = asyncio.create_task(
+        run_offline_turn(room, current_id)
+    )
+
+
+async def run_offline_turn(room, player_id):
+    try:
+        await asyncio.sleep(OFFLINE_TURN_GRACE_SECONDS)
+    except asyncio.CancelledError:
+        return
+
+    if offline_turn_tasks.get(room.code) is asyncio.current_task():
+        offline_turn_tasks.pop(room.code, None)
+
+    if room.code not in ROOMS or not room.game:
+        return
+
+    if room.game.get_current_player()["id"] != player_id:
+        return
+
+    skipped = room.skip_offline_turn()
+
+    if not skipped:
+        return
+
+    player, _result = skipped
+
+    await manager.broadcast_event(
+        room.code,
+        "turn_skipped",
+        {"player_id": player["id"], "player_name": player["name"]},
+    )
+
+    await update_room(room)
+
+
+# --------------------------------------------------
+# WEBSOCKET ACTIONS
+# --------------------------------------------------
+
 async def send_error(websocket: WebSocket, message: str):
     await manager.send_personal(
         websocket,
@@ -113,7 +241,29 @@ async def send_error(websocket: WebSocket, message: str):
 
 
 async def update_room(room):
+    room.touch()
     await manager.broadcast_game_state(room)
+    schedule_offline_turn_check(room)
+
+
+def player_name(room, player_id):
+    try:
+        return room.get_player(player_id)["name"]
+    except ValueError:
+        return "A player"
+
+
+async def leave_voice(room, player_id):
+    members = voice_members.get(room.code, set())
+
+    if player_id in members:
+        members.discard(player_id)
+
+        await manager.broadcast_event(
+            room.code,
+            "voice_peer_left",
+            {"player_id": player_id},
+        )
 
 
 async def handle_action(websocket, room, player_id, message):
@@ -192,10 +342,7 @@ async def handle_action(websocket, room, player_id, message):
         if not room.game:
             raise ValueError("The game has not started.")
 
-        result = room.game.keep_drawn_card(
-            player_id,
-            data.get("card_id"),
-        )
+        result = room.game.keep_drawn_card(player_id)
 
         await manager.send_personal(
             websocket,
@@ -218,24 +365,36 @@ async def handle_action(websocket, room, player_id, message):
         await manager.broadcast_event(
             room.code,
             "uno_declared",
-            {"player_id": player_id},
+            {
+                "player_id": player_id,
+                "player_name": player_name(room, player_id),
+            },
         )
+
+        await update_room(room)
         return
 
     if action == "catch_uno":
         if not room.game:
             raise ValueError("The game has not started.")
 
+        target_id = data.get("target_id")
+
         result = room.game.catch_uno(
             catcher_id=player_id,
-            target_id=data.get("target_id"),
+            target_id=target_id,
         )
+
+        result["catcher_name"] = player_name(room, player_id)
+        result["caught_player_name"] = player_name(room, target_id)
 
         await manager.broadcast_event(
             room.code,
             "uno_caught",
             result,
         )
+
+        await update_room(room)
         return
 
     if action == "next_round":
@@ -244,13 +403,27 @@ async def handle_action(websocket, room, player_id, message):
         return
 
     if action == "leave_room":
+        name = player_name(room, player_id)
+
+        await leave_voice(room, player_id)
         room.remove_player(player_id)
-        await manager.broadcast_game_state(room)
 
         await manager.send_personal(
             websocket,
             {"type": "room_left"},
         )
+
+        if room.is_empty():
+            discard_room(room.code)
+            return
+
+        await manager.broadcast_event(
+            room.code,
+            "player_left",
+            {"player_id": player_id, "player_name": name},
+        )
+
+        await update_room(room)
         return
 
     if action == "voice_join":
@@ -285,14 +458,7 @@ async def handle_action(websocket, room, player_id, message):
         return
 
     if action == "voice_leave":
-        members = voice_members.get(room.code, set())
-        members.discard(player_id)
-
-        await manager.broadcast_event(
-            room.code,
-            "voice_peer_left",
-            {"player_id": player_id},
-        )
+        await leave_voice(room, player_id)
         return
 
     if action == "voice_signal":
@@ -329,9 +495,13 @@ async def websocket_endpoint(
 ):
     try:
         room = get_room(room_code)
-        player = room.reconnect_player(player_id)
+        room.reconnect_player(player_id)
 
     except ValueError:
+        # Accept first: closing before accept becomes an HTTP 403,
+        # which browsers report as 1006 instead of our 1008.
+        # 1008 tells the browser the room or seat no longer exists.
+        await websocket.accept()
         await websocket.close(code=1008)
         return
 
@@ -341,7 +511,7 @@ async def websocket_endpoint(
         player_id,
     )
 
-    await manager.broadcast_game_state(room)
+    await update_room(room)
 
     try:
         while True:
@@ -363,6 +533,11 @@ async def websocket_endpoint(
                 await send_error(websocket, str(error))
 
             except Exception:
+                logger.exception(
+                    "Error handling %r in room %s",
+                    message.get("action"),
+                    room.code,
+                )
                 await send_error(
                     websocket,
                     "Something went wrong processing that action.",
@@ -375,17 +550,6 @@ async def websocket_endpoint(
         info = manager.disconnect(websocket)
 
         if info:
-            members = voice_members.get(room.code, set())
-
-            if player_id in members:
-                members.discard(player_id)
-
-                await manager.broadcast_event(
-                    room.code,
-                    "voice_peer_left",
-                    {"player_id": player_id},
-                )
-
             # Mark disconnected only if no other socket
             # is connected for this player.
             still_connected = any(
@@ -395,8 +559,13 @@ async def websocket_endpoint(
             )
 
             if not still_connected:
+                await leave_voice(room, player_id)
+
                 try:
                     room.disconnect_player(player_id)
-                    await manager.broadcast_game_state(room)
                 except ValueError:
+                    # The player already left the room.
                     pass
+                else:
+                    if room.code in ROOMS:
+                        await update_room(room)

@@ -36,14 +36,30 @@
         }
     }
 
+    const SESSION_KEY = "uno-session";
+    const MAX_RECONNECT_ATTEMPTS = 10;
+    const ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
+
     let socket = null;
     let roomCode = null;
     let playerId = null;
     let playerName = null;
     let roomState = null;
     let myHand = [];
+    let myDrawnCardId = null;
     let pendingWildCardId = null;
     let notificationTimer = null;
+
+    let intentionalClose = false;
+    let reconnectAttempts = 0;
+    let reconnectTimer = null;
+    let leaveResolver = null;
+    let settingsDirty = false;
+
+    // Voice chat state
+    let voiceActive = false;
+    let localStream = null;
+    const voicePeers = new Map(); // player id -> { pc, audio, pendingCandidates }
 
     const screens = [
         "homeScreen",
@@ -84,12 +100,12 @@
         }, 3500);
     }
 
-    function setConnectionStatus(connected) {
+    function setConnectionStatus(connected, text) {
         const element = $("connectionStatus");
 
         if (!element) return;
 
-        element.textContent = connected ? "Connected" : "Disconnected";
+        element.textContent = text || (connected ? "Connected" : "Disconnected");
         element.classList.toggle("connected", connected);
     }
 
@@ -111,33 +127,143 @@
         return result;
     }
 
+    function playerNameById(id) {
+        const player = (roomState?.players || []).find(
+            item => String(item.id) === String(id)
+        );
+
+        return player ? player.name : "A player";
+    }
+
+    // --------------------------------------------------
+    // SESSION (survives a page refresh in the same tab)
+    // --------------------------------------------------
+
+    function saveSession() {
+        try {
+            sessionStorage.setItem(
+                SESSION_KEY,
+                JSON.stringify({ roomCode, playerId, playerName })
+            );
+        } catch {
+            // Storage can be unavailable (private mode); refresh won't restore.
+        }
+    }
+
+    function loadSession() {
+        try {
+            const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null");
+
+            if (saved && saved.roomCode && saved.playerId) {
+                return saved;
+            }
+        } catch {
+            // Ignore corrupt data.
+        }
+
+        return null;
+    }
+
+    function clearSession() {
+        try {
+            sessionStorage.removeItem(SESSION_KEY);
+        } catch {
+            // Ignore.
+        }
+    }
+
+    async function restoreSession() {
+        const saved = loadSession();
+
+        if (!saved) return false;
+
+        // An invite link for a different room wins over the old session.
+        const invited = (
+            new URLSearchParams(window.location.search).get("room") || ""
+        ).trim().toUpperCase();
+
+        if (invited && invited !== saved.roomCode) {
+            clearSession();
+            return false;
+        }
+
+        try {
+            const room = await apiRequest(
+                `/api/rooms/${encodeURIComponent(saved.roomCode)}`
+            );
+
+            const stillSeated = (room.players || []).some(
+                player => player.id === saved.playerId
+            );
+
+            if (!stillSeated) {
+                throw new Error("Seat no longer exists.");
+            }
+        } catch {
+            clearSession();
+            notify("Your previous game is no longer available.");
+            return false;
+        }
+
+        roomCode = saved.roomCode;
+        playerId = saved.playerId;
+        playerName = saved.playerName;
+
+        try {
+            await connectWebSocket();
+            notify("Reconnected to your game.");
+            return true;
+        } catch (error) {
+            notify(error.message);
+            return false;
+        }
+    }
+
     // --------------------------------------------------
     // WEBSOCKET CONNECTION
     // --------------------------------------------------
 
     function connectWebSocket() {
         return new Promise((resolve, reject) => {
+            clearTimeout(reconnectTimer);
+            intentionalClose = false;
+
             if (socket) {
-                socket.close();
+                const old = socket;
                 socket = null;
+                old.close();
             }
 
             const protocol =
                 location.protocol === "https:" ? "wss:" : "ws:";
 
-            socket = new WebSocket(
+            const ws = new WebSocket(
                 `${protocol}//${location.host}/ws/${roomCode}/${playerId}`
             );
 
+            socket = ws;
+
             let settled = false;
 
-            socket.onopen = () => {
+            ws.onopen = () => {
+                if (ws !== socket) return;
+
                 setConnectionStatus(true);
+                reconnectAttempts = 0;
                 settled = true;
                 resolve();
+
+                // The server drops voice membership on disconnect,
+                // so rejoin voice after a reconnect.
+                if (voiceActive) {
+                    closeAllVoicePeers();
+                    sendAction("voice_join");
+                }
             };
 
-            socket.onmessage = event => {
+            ws.onmessage = event => {
+                if (ws !== socket) return;
+
                 let message;
 
                 try {
@@ -150,35 +276,72 @@
                 handleServerMessage(message);
             };
 
-            socket.onerror = () => {
+            ws.onclose = event => {
+                if (ws !== socket) return;
+
+                socket = null;
+                setConnectionStatus(false);
+
                 if (!settled) {
                     settled = true;
-                    reject(
-                        new Error("Could not connect to the game server.")
-                    );
+                    reject(new Error("Could not connect to the game server."));
                 }
-            };
 
-            socket.onclose = () => {
-                setConnectionStatus(false);
+                if (intentionalClose || !roomCode) return;
+
+                // 1008: the room or seat no longer exists on the server.
+                if (event.code === 1008) {
+                    notify(
+                        "This game no longer exists. The server may have restarted."
+                    );
+                    resetSession();
+                    return;
+                }
+
+                scheduleReconnect();
             };
         });
+    }
+
+    function scheduleReconnect() {
+        if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+            setConnectionStatus(false, "Disconnected");
+            notify("Lost connection to the game. Refresh the page to try again.");
+            return;
+        }
+
+        const delay = Math.min(1000 * 2 ** reconnectAttempts, 15000);
+        reconnectAttempts += 1;
+
+        setConnectionStatus(false, "Reconnecting...");
+
+        reconnectTimer = setTimeout(() => {
+            if (!roomCode || intentionalClose) return;
+
+            connectWebSocket().catch(() => {
+                // onclose schedules the next attempt.
+            });
+        }, delay);
     }
 
     function sendAction(action, data = {}) {
         if (!socket || socket.readyState !== WebSocket.OPEN) {
             notify("Not connected to the game server.");
-            return;
+            return false;
         }
 
         socket.send(JSON.stringify({ action, data }));
+        return true;
     }
 
     function handleServerMessage(message) {
+        const data = message.data || {};
+
         switch (message.type) {
             case "game_state":
                 roomState = message.room;
                 myHand = message.your_hand || [];
+                myDrawnCardId = message.your_drawn_card_id || null;
                 renderState();
                 break;
 
@@ -187,35 +350,77 @@
                 break;
 
             case "draw_result":
-                handleDrawResult(message.data);
+                handleDrawResult(data);
                 break;
 
             case "action_result":
-                notify("Action completed.");
+                if (message.action === "keep_drawn_card") {
+                    notify("You kept the card.");
+                }
                 break;
 
             case "card_played":
                 break;
 
             case "room_left":
-                resetSession();
+                if (leaveResolver) {
+                    leaveResolver();
+                    leaveResolver = null;
+                } else {
+                    resetSession();
+                }
+                break;
+
+            case "player_left":
+                notify(`${data.player_name || "A player"} left the game.`);
+                break;
+
+            case "turn_skipped":
+                notify(
+                    `${data.player_name || "A player"} is offline. Their turn was skipped.`
+                );
                 break;
 
             case "uno_declared":
-                notify("UNO!");
+                notify(
+                    String(data.player_id) === String(playerId)
+                        ? "You called UNO!"
+                        : `${data.player_name || "A player"} called UNO!`
+                );
                 break;
 
             case "uno_caught":
-                notify("A player was caught missing UNO.");
+                if (String(data.caught_player_id) === String(playerId)) {
+                    notify(
+                        `${data.catcher_name} caught you without UNO! ` +
+                        `You drew ${data.penalty_cards} cards.`
+                    );
+                } else {
+                    notify(
+                        `${data.catcher_name} caught ${data.caught_player_name} ` +
+                        `without UNO! +${data.penalty_cards} cards.`
+                    );
+                }
                 break;
 
             case "voice_peers":
-                notify("Voice signaling received. Audio is not implemented yet.");
+                (message.peers || []).forEach(peer => {
+                    callVoicePeer(peer.player_id);
+                });
+                updateVoiceUi();
                 break;
 
             case "voice_peer_joined":
+                // The new member sends us an offer; nothing to do yet.
+                break;
+
             case "voice_peer_left":
+                closeVoicePeer(data.player_id);
+                updateVoiceUi();
+                break;
+
             case "voice_signal":
+                handleVoiceSignal(message.player_id, message.signal);
                 break;
 
             default:
@@ -238,8 +443,7 @@
         }
 
         if (result.playable) {
-            notify("You drew a playable card. You can play it or keep it.");
-            renderHand();
+            notify("You drew a playable card. Play it or press Keep Card.");
         } else {
             notify("You drew a card. Your turn has ended.");
         }
@@ -259,13 +463,14 @@
             return;
         }
 
+        // Fallbacks match the server defaults.
         const payload = {
             name,
-            max_players: Number($("maxPlayers")?.value || 4),
+            max_players: Number($("maxPlayers")?.value || 10),
             starting_cards: Number($("startingCards")?.value || 7),
             match_mode: $("matchMode")?.value || "points",
             target_points: Number($("targetPoints")?.value || 500),
-            total_rounds: Number($("totalRounds")?.value || 3)
+            total_rounds: Number($("totalRounds")?.value || 5)
         };
 
         try {
@@ -281,6 +486,7 @@
             roomCode = result.room_code;
             playerId = result.player_id;
             playerName = result.player_name;
+            saveSession();
 
             await connectWebSocket();
 
@@ -325,6 +531,7 @@
             roomCode = result.room_code;
             playerId = result.player_id;
             playerName = result.player_name;
+            saveSession();
 
             await connectWebSocket();
 
@@ -385,13 +592,7 @@
             $("startGameBtn").hidden = !host;
         }
 
-        if ($("lobbyMaxPlayers")) {
-            $("lobbyMaxPlayers").value = settings.max_players;
-        }
-
-        if ($("lobbyStartingCards")) {
-            $("lobbyStartingCards").value = settings.starting_cards;
-        }
+        fillLobbySettings(settings);
 
         const playersContainer = $("lobbyPlayers");
 
@@ -424,6 +625,41 @@
         }
     }
 
+    // Don't overwrite the host's unsaved edits when someone joins.
+    function fillLobbySettings(settings) {
+        if (settingsDirty) return;
+
+        const fields = {
+            lobbyMaxPlayers: settings.max_players,
+            lobbyStartingCards: settings.starting_cards,
+            lobbyMatchMode: settings.match_mode,
+            lobbyTargetPoints: settings.target_points,
+            lobbyTotalRounds: settings.total_rounds
+        };
+
+        Object.entries(fields).forEach(([id, value]) => {
+            if ($(id) && value !== undefined && value !== null) {
+                $(id).value = String(value);
+            }
+        });
+
+        updateLobbyMatchMode();
+    }
+
+    function updateLobbyMatchMode() {
+        if (!$("lobbyMatchMode")) return;
+
+        const pointsMode = $("lobbyMatchMode").value === "points";
+
+        if ($("lobbyTargetPointsGroup")) {
+            $("lobbyTargetPointsGroup").hidden = !pointsMode;
+        }
+
+        if ($("lobbyTotalRoundsGroup")) {
+            $("lobbyTotalRoundsGroup").hidden = pointsMode;
+        }
+    }
+
     // --------------------------------------------------
     // GAME SCREEN
     // --------------------------------------------------
@@ -443,16 +679,31 @@
         }
 
         const players = Array.isArray(roomState.players) ? roomState.players : [];
+        const declared = new Set((game.uno_declared || []).map(String));
         const currentPlayer = players.find(
             player => String(player.id) === String(game.current_player_id)
         );
         const isMyTurn =
             String(game.current_player_id) === String(playerId);
+        const awaitingDecision = isMyTurn && Boolean(myDrawnCardId);
 
         if ($("turnMessage")) {
-            $("turnMessage").textContent = currentPlayer
-                ? (isMyTurn ? "YOUR TURN! Play a card or draw." : `${currentPlayer.name}'s turn`)
-                : "Waiting for turn...";
+            let text = "Waiting for turn...";
+
+            if (currentPlayer && isMyTurn) {
+                if (awaitingDecision) {
+                    text = "You drew a playable card. Play it or keep it.";
+                } else if (game.pending_draw_amount) {
+                    text = `YOUR TURN! Stack or draw ${game.pending_draw_amount} cards.`;
+                } else {
+                    text = "YOUR TURN! Play a card or draw.";
+                }
+            } else if (currentPlayer) {
+                text = `${currentPlayer.name}'s turn` +
+                    (currentPlayer.connected ? "" : " (offline, will be skipped)");
+            }
+
+            $("turnMessage").textContent = text;
             $("turnMessage").classList.toggle("my-turn", isMyTurn);
         }
 
@@ -472,17 +723,23 @@
 
                 if (isCurrentTurn) item.classList.add("current-turn");
                 if (isMe) item.classList.add("my-player");
+                if (!player.connected) item.classList.add("offline");
                 if (isCurrentTurn) item.setAttribute("aria-current", "true");
 
                 const name = document.createElement("strong");
-                name.textContent = player.name + (isMe ? " (You)" : "");
+                name.textContent =
+                    player.name +
+                    (isMe ? " (You)" : "") +
+                    (player.connected ? "" : " (offline)");
 
                 const gamePlayer = (game.players || []).find(
                     entry => String(entry.id) === String(player.id)
                 );
 
+                const cardCount = gamePlayer?.card_count ?? 0;
+
                 const count = document.createElement("small");
-                count.textContent = `${gamePlayer?.card_count ?? 0} cards`;
+                count.textContent = `${cardCount} ${cardCount === 1 ? "card" : "cards"}`;
 
                 item.append(name, count);
 
@@ -491,6 +748,28 @@
                     badge.className = "turn-badge";
                     badge.textContent = isMe ? "YOUR TURN" : "PLAYING";
                     item.appendChild(badge);
+                }
+
+                if (cardCount === 1 && declared.has(String(player.id))) {
+                    const called = document.createElement("span");
+                    called.className = "uno-called";
+                    called.textContent = "UNO!";
+                    item.appendChild(called);
+                }
+
+                if (
+                    !isMe &&
+                    cardCount === 1 &&
+                    !declared.has(String(player.id))
+                ) {
+                    const catchBtn = document.createElement("button");
+                    catchBtn.type = "button";
+                    catchBtn.className = "catch-btn";
+                    catchBtn.textContent = "Catch! No UNO";
+                    catchBtn.addEventListener("click", () => {
+                        sendAction("catch_uno", { target_id: player.id });
+                    });
+                    item.appendChild(catchBtn);
                 }
 
                 playersContainer.appendChild(item);
@@ -510,11 +789,20 @@
         }
 
         if ($("drawCardBtn")) {
-            $("drawCardBtn").disabled = !isMyTurn;
+            $("drawCardBtn").disabled = !isMyTurn || awaitingDecision;
+        }
+
+        if ($("keepCardBtn")) {
+            $("keepCardBtn").hidden = !awaitingDecision;
         }
 
         if ($("unoBtn")) {
-            $("unoBtn").disabled = !isMyTurn || myHand.length !== 1;
+            const alreadyCalled = declared.has(String(playerId));
+            const canCall =
+                myHand.length === 1 || (isMyTurn && myHand.length === 2);
+
+            $("unoBtn").disabled = alreadyCalled || !canCall;
+            $("unoBtn").textContent = alreadyCalled ? "UNO called" : "UNO!";
         }
 
         renderHand();
@@ -590,6 +878,10 @@
             $("handCount").textContent = `${myHand.length} cards`;
         }
 
+        const game = roomState?.game;
+        const isMyTurn =
+            Boolean(game) && String(game.current_player_id) === String(playerId);
+
         myHand.forEach(card => {
             const button = document.createElement("button");
 
@@ -601,6 +893,10 @@
                         : card.color
                 }`;
 
+            if (myDrawnCardId && card.id === myDrawnCardId) {
+                button.classList.add("just-drawn");
+            }
+
             const value = document.createElement("span");
             value.textContent = formatCardValue(card.value);
 
@@ -611,10 +907,10 @@
 
             button.addEventListener("click", () => playCard(card));
 
-            const game = roomState?.game;
-
+            // After drawing a playable card, only that card can be played.
             button.disabled =
-                !game || String(game.current_player_id) !== String(playerId);
+                !isMyTurn ||
+                Boolean(myDrawnCardId && card.id !== myDrawnCardId);
 
             container.appendChild(button);
         });
@@ -710,8 +1006,11 @@
                 roomState.match_over || roomState.host_id !== playerId;
         }
 
+        // Always available, so players can leave between rounds too.
         if ($("backToHomeBtn")) {
-            $("backToHomeBtn").hidden = !roomState.match_over;
+            $("backToHomeBtn").hidden = false;
+            $("backToHomeBtn").textContent =
+                roomState.match_over ? "Back to Home" : "Leave Room";
         }
     }
 
@@ -720,9 +1019,16 @@
     // --------------------------------------------------
 
     function resetSession() {
+        intentionalClose = true;
+        clearTimeout(reconnectTimer);
+        reconnectAttempts = 0;
+
+        stopVoice(false);
+
         if (socket) {
-            socket.close();
+            const old = socket;
             socket = null;
+            old.close();
         }
 
         roomCode = null;
@@ -730,10 +1036,17 @@
         playerName = null;
         roomState = null;
         myHand = [];
+        myDrawnCardId = null;
         pendingWildCardId = null;
+        settingsDirty = false;
 
+        clearSession();
         setConnectionStatus(false);
         showScreen("homeScreen");
+
+        if ($("colorModal")) {
+            $("colorModal").hidden = true;
+        }
 
         // Restore both panels when returning home.
         const createPanel = $("createRoomForm")?.closest(".panel");
@@ -741,6 +1054,7 @@
         const homeGrid = document.querySelector(".home-grid");
 
         if (createPanel) {
+            createPanel.hidden = false;
             createPanel.style.display = "";
         }
 
@@ -763,9 +1077,23 @@
         }
     }
 
-    function leaveRoom() {
+    async function leaveRoom({ confirmFirst = false } = {}) {
+        if (
+            confirmFirst &&
+            !window.confirm("Leave this game? Your cards will be removed from the round.")
+        ) {
+            return;
+        }
+
         if (socket && socket.readyState === WebSocket.OPEN) {
-            sendAction("leave_room");
+            // Wait for the server to confirm, so the leave is
+            // processed before the socket closes.
+            await new Promise(resolve => {
+                leaveResolver = resolve;
+                sendAction("leave_room");
+                setTimeout(resolve, 1500);
+            });
+            leaveResolver = null;
         }
 
         resetSession();
@@ -776,15 +1104,31 @@
     // --------------------------------------------------
 
     function saveSettings() {
-        if (!$("lobbyMaxPlayers") || !$("lobbyStartingCards")) {
+        const ids = [
+            "lobbyMaxPlayers",
+            "lobbyStartingCards",
+            "lobbyMatchMode",
+            "lobbyTargetPoints",
+            "lobbyTotalRounds"
+        ];
+
+        if (ids.some(id => !$(id))) {
             notify("Settings fields are missing.");
             return;
         }
 
-        sendAction("update_settings", {
+        const sent = sendAction("update_settings", {
             max_players: Number($("lobbyMaxPlayers").value),
-            starting_cards: Number($("lobbyStartingCards").value)
+            starting_cards: Number($("lobbyStartingCards").value),
+            match_mode: $("lobbyMatchMode").value,
+            target_points: Number($("lobbyTargetPoints").value),
+            total_rounds: Number($("lobbyTotalRounds").value)
         });
+
+        if (sent) {
+            settingsDirty = false;
+            notify("Settings saved.");
+        }
     }
 
     // --------------------------------------------------
@@ -842,9 +1186,6 @@
         const invitedRoomCode =
             (params.get("room") || "").trim().toUpperCase();
 
-        console.log("Invitation URL:", window.location.href);
-        console.log("Room parameter:", invitedRoomCode);
-
         if (!invitedRoomCode) return;
 
         const codeInput = $("joinRoomCode");
@@ -883,11 +1224,6 @@
             homeGrid.style.justifyContent = "center";
         }
 
-        console.log("Invitation mode activated.");
-        console.log("Room code filled:", codeInput.value);
-        console.log("Create panel hidden:", getComputedStyle(createPanel).display === "none");
-        console.log("Join panel visible:", getComputedStyle(joinPanel).display !== "none");
-
         if (nameInput) {
             nameInput.focus();
         }
@@ -912,35 +1248,228 @@
     }
 
     // --------------------------------------------------
-    // VOICE
+    // VOICE (WebRTC audio, one connection per other player)
     // --------------------------------------------------
 
-    function toggleVoice() {
+    function updateVoiceUi() {
         const button = $("voiceToggleBtn");
-
-        if (!button) return;
-
         const status = $("voiceStatus");
 
-        if (!button.dataset.joined) {
-            sendAction("voice_join");
+        if (button) {
+            button.textContent = voiceActive ? "Leave Voice" : "Join Voice";
+        }
 
-            button.dataset.joined = "true";
-            button.textContent = "Leave Voice";
+        if (!status) return;
 
-            if (status) {
-                status.textContent =
-                    "Voice signaling requested. Audio connection is not implemented yet.";
-            }
-        } else {
+        if (!voiceActive) {
+            status.textContent = "Voice chat is off";
+            return;
+        }
+
+        const connected = [...voicePeers.values()].filter(
+            entry => entry.pc.connectionState === "connected"
+        ).length;
+
+        status.textContent = voicePeers.size
+            ? `Voice on: ${connected} of ${voicePeers.size} connected`
+            : "Voice on: waiting for others to join voice";
+    }
+
+    async function startVoice() {
+        if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+            notify("Voice chat needs HTTPS (or localhost) and a browser with microphone support.");
+            return;
+        }
+
+        try {
+            localStream = await navigator.mediaDevices.getUserMedia({
+                audio: { echoCancellation: true, noiseSuppression: true },
+                video: false
+            });
+        } catch {
+            notify("Microphone access was blocked.");
+            return;
+        }
+
+        voiceActive = true;
+
+        if (!sendAction("voice_join")) {
+            stopVoice(false);
+            return;
+        }
+
+        updateVoiceUi();
+    }
+
+    function stopVoice(notifyServer = true) {
+        if (notifyServer && voiceActive) {
             sendAction("voice_leave");
+        }
 
-            delete button.dataset.joined;
-            button.textContent = "Join Voice";
+        closeAllVoicePeers();
 
-            if (status) {
-                status.textContent = "Voice chat is off";
+        if (localStream) {
+            localStream.getTracks().forEach(track => track.stop());
+            localStream = null;
+        }
+
+        voiceActive = false;
+        updateVoiceUi();
+    }
+
+    function toggleVoice() {
+        if (voiceActive) {
+            stopVoice(true);
+        } else {
+            startVoice();
+        }
+    }
+
+    function sendVoiceSignal(targetId, signal) {
+        sendAction("voice_signal", { target_id: targetId, signal });
+    }
+
+    function createVoicePeer(peerId) {
+        closeVoicePeer(peerId);
+
+        const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+        const audio = document.createElement("audio");
+
+        audio.autoplay = true;
+        audio.playsInline = true;
+        audio.hidden = true;
+        document.body.appendChild(audio);
+
+        const entry = { pc, audio, pendingCandidates: [] };
+        voicePeers.set(peerId, entry);
+
+        localStream.getTracks().forEach(track => {
+            pc.addTrack(track, localStream);
+        });
+
+        pc.onicecandidate = event => {
+            if (event.candidate) {
+                sendVoiceSignal(peerId, {
+                    type: "candidate",
+                    candidate: event.candidate.toJSON()
+                });
             }
+        };
+
+        pc.ontrack = event => {
+            audio.srcObject = event.streams[0];
+            audio.play().catch(() => {
+                // Autoplay can be blocked until the user interacts.
+            });
+        };
+
+        pc.onconnectionstatechange = () => {
+            if (pc.connectionState === "failed") {
+                notify(`Voice connection to ${playerNameById(peerId)} failed.`);
+            }
+
+            updateVoiceUi();
+        };
+
+        return entry;
+    }
+
+    function closeVoicePeer(peerId) {
+        const entry = voicePeers.get(peerId);
+
+        if (!entry) return;
+
+        entry.pc.onicecandidate = null;
+        entry.pc.ontrack = null;
+        entry.pc.onconnectionstatechange = null;
+        entry.pc.close();
+        entry.audio.srcObject = null;
+        entry.audio.remove();
+
+        voicePeers.delete(peerId);
+    }
+
+    function closeAllVoicePeers() {
+        [...voicePeers.keys()].forEach(closeVoicePeer);
+    }
+
+    // The player who joins voice calls everyone already in it.
+    async function callVoicePeer(peerId) {
+        if (!voiceActive || !localStream) return;
+
+        try {
+            const { pc } = createVoicePeer(peerId);
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+
+            sendVoiceSignal(peerId, {
+                type: "offer",
+                sdp: pc.localDescription.sdp
+            });
+        } catch (error) {
+            console.error("Voice offer failed:", error);
+            closeVoicePeer(peerId);
+        }
+    }
+
+    async function flushCandidates(entry) {
+        const queued = entry.pendingCandidates.splice(0);
+
+        for (const candidate of queued) {
+            try {
+                await entry.pc.addIceCandidate(candidate);
+            } catch (error) {
+                console.warn("Could not add ICE candidate:", error);
+            }
+        }
+    }
+
+    async function handleVoiceSignal(fromId, signal) {
+        if (!voiceActive || !localStream || !signal) return;
+
+        try {
+            if (signal.type === "offer") {
+                const entry = createVoicePeer(fromId);
+
+                await entry.pc.setRemoteDescription({
+                    type: "offer",
+                    sdp: signal.sdp
+                });
+                await flushCandidates(entry);
+
+                const answer = await entry.pc.createAnswer();
+                await entry.pc.setLocalDescription(answer);
+
+                sendVoiceSignal(fromId, {
+                    type: "answer",
+                    sdp: entry.pc.localDescription.sdp
+                });
+                updateVoiceUi();
+                return;
+            }
+
+            const entry = voicePeers.get(fromId);
+
+            if (!entry) return;
+
+            if (signal.type === "answer") {
+                await entry.pc.setRemoteDescription({
+                    type: "answer",
+                    sdp: signal.sdp
+                });
+                await flushCandidates(entry);
+                return;
+            }
+
+            if (signal.type === "candidate" && signal.candidate) {
+                if (entry.pc.remoteDescription) {
+                    await entry.pc.addIceCandidate(signal.candidate);
+                } else {
+                    entry.pendingCandidates.push(signal.candidate);
+                }
+            }
+        } catch (error) {
+            console.error("Voice signal failed:", error);
         }
     }
 
@@ -952,6 +1481,7 @@
         updateMatchMode();
         showScreen("homeScreen");
         setConnectionStatus(false);
+        updateVoiceUi();
 
         // Process invitation before attaching event listeners.
         handleInviteLink();
@@ -966,28 +1496,45 @@
             sendAction("start_game");
         });
 
+        [
+            "lobbyMaxPlayers",
+            "lobbyStartingCards",
+            "lobbyMatchMode",
+            "lobbyTargetPoints",
+            "lobbyTotalRounds"
+        ].forEach(id => {
+            on(id, "change", () => {
+                settingsDirty = true;
+                updateLobbyMatchMode();
+            });
+        });
+
         on("saveSettingsBtn", "click", saveSettings);
         on("copyRoomCodeBtn", "click", copyRoomCode);
         on("whatsappShareBtn", "click", shareOnWhatsApp);
-        on("leaveRoomBtn", "click", leaveRoom);
+        on("leaveRoomBtn", "click", () => leaveRoom());
 
         // Game
         on("drawCardBtn", "click", () => {
             sendAction("draw_card");
         });
 
+        on("keepCardBtn", "click", () => {
+            sendAction("keep_drawn_card");
+        });
+
         on("unoBtn", "click", () => {
             sendAction("declare_uno");
         });
 
-        on("gameLeaveBtn", "click", leaveRoom);
+        on("gameLeaveBtn", "click", () => leaveRoom({ confirmFirst: true }));
 
         // Results
         on("nextRoundBtn", "click", () => {
             sendAction("next_round");
         });
 
-        on("backToHomeBtn", "click", resetSession);
+        on("backToHomeBtn", "click", () => leaveRoom());
 
         // Voice
         on("voiceToggleBtn", "click", toggleVoice);
@@ -1007,7 +1554,8 @@
             });
         });
 
-        console.log("UNO application initialized.");
+        // Rejoin the game after a page refresh.
+        restoreSession();
     }
 
     // Wait until the HTML document is fully loaded.

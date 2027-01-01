@@ -10,6 +10,8 @@ CARD_VALUES = (
     + ["skip", "reverse", "draw2"]
 )
 
+UNO_PENALTY_CARDS = 2
+
 CARD_POINTS = {
     "skip": 20,
     "reverse": 20,
@@ -86,6 +88,13 @@ class UnoGame:
         self.round_over = False
         self.winner_id = None
 
+        # Id of a playable card the current player just drew.
+        # While set, that player must play this card or keep it.
+        self.drawn_card_id = None
+
+        # Players who have called UNO for their current one-card hand.
+        self.uno_declared = set()
+
         self._deal_cards()
         self._start_discard_pile()
 
@@ -142,7 +151,12 @@ class UnoGame:
             "pending_draw_amount": self.pending_draw_amount,
             "round_over": self.round_over,
             "winner_id": self.winner_id,
+            "awaiting_draw_decision": self.drawn_card_id is not None,
+            "uno_declared": sorted(self.uno_declared),
         }
+
+    def has_player(self, player_id):
+        return any(player["id"] == player_id for player in self.players)
 
     def get_player_hand(self, player_id):
         return list(self.get_player(player_id)["hand"])
@@ -175,6 +189,10 @@ class UnoGame:
             player["hand"].append(card)
             drawn.append(card)
 
+        # A player holding more than one card is no longer "on UNO".
+        if len(player["hand"]) > 1:
+            self.uno_declared.discard(player["id"])
+
         return drawn
 
     def _next_index(self, index=None):
@@ -186,6 +204,7 @@ class UnoGame:
         ) % len(self.players)
 
     def _advance_turn(self):
+        self.drawn_card_id = None
         self.current_index = self._next_index()
 
     def _is_draw_card(self, card):
@@ -233,6 +252,11 @@ class UnoGame:
         if card is None:
             raise ValueError("Card not found in your hand.")
 
+        if self.drawn_card_id and card_id != self.drawn_card_id:
+            raise ValueError(
+                "You already drew. Play the card you drew or keep it."
+            )
+
         if not self._is_playable(card):
             raise ValueError("That card cannot be played.")
 
@@ -243,6 +267,10 @@ class UnoGame:
         # Remove the card from the player's hand.
         player["hand"].remove(card)
         self.discard_pile.append(card)
+
+        # A call made with two cards carries over to the last card.
+        if len(player["hand"]) != 1:
+            self.uno_declared.discard(player_id)
 
         if card["value"] in ("wild", "wild4"):
             self.current_color = chosen_color
@@ -256,6 +284,7 @@ class UnoGame:
 
             self.pending_draw_type = None
             self.pending_draw_amount = 0
+            self.drawn_card_id = None
 
             return {
                 "played_card": card,
@@ -314,6 +343,11 @@ class UnoGame:
         if player_id != self.get_current_player()["id"]:
             raise ValueError("It is not your turn.")
 
+        if self.drawn_card_id:
+            raise ValueError(
+                "You already drew a card. Play it or keep it."
+            )
+
         # If a stacking penalty is active, the player must
         # draw the full penalty and lose their turn.
         if self.pending_draw_amount:
@@ -343,7 +377,9 @@ class UnoGame:
         # offer the player the choice to play or keep it.
         playable = self._is_playable(card)
 
-        if not playable:
+        if playable:
+            self.drawn_card_id = card["id"]
+        else:
             self._advance_turn()
 
         return {
@@ -353,55 +389,144 @@ class UnoGame:
             "turn_ended": not playable,
         }
 
-    def keep_drawn_card(self, player_id, card_id):
+    def keep_drawn_card(self, player_id):
+        """End the turn without playing the playable card just drawn."""
         if self.round_over:
             raise ValueError("This round has already ended.")
 
         if player_id != self.get_current_player()["id"]:
             raise ValueError("It is not your turn.")
 
-        player = self.get_player(player_id)
-
-        card = next(
-            (item for item in player["hand"] if item["id"] == card_id),
-            None,
-        )
-
-        if card is None:
-            raise ValueError("Drawn card not found.")
-
-        # The player may keep a drawn card only if it is
-        # currently playable. Otherwise the turn already ended.
-        if not self._is_playable(card):
-            raise ValueError("This card is not playable.")
+        if not self.drawn_card_id:
+            raise ValueError("You have not drawn a playable card.")
 
         self._advance_turn()
 
         return {"turn_ended": True}
 
     def declare_uno(self, player_id):
+        """
+        Call UNO. Allowed with one card, or with two cards
+        on your own turn (just before playing the second-last card).
+        """
+        if self.round_over:
+            raise ValueError("This round has already ended.")
+
         player = self.get_player(player_id)
+        hand_size = len(player["hand"])
+        is_turn = player_id == self.get_current_player()["id"]
 
-        if len(player["hand"]) != 1:
-            raise ValueError("UNO can only be declared with one card.")
+        if hand_size == 1 or (hand_size == 2 and is_turn):
+            self.uno_declared.add(player_id)
+            return True
 
-        return True
+        raise ValueError(
+            "You can call UNO only when you are down to your last card."
+        )
 
     def catch_uno(self, catcher_id, target_id):
+        """Penalise a player who has one card and has not called UNO."""
+        if self.round_over:
+            raise ValueError("This round has already ended.")
+
         if catcher_id == target_id:
             raise ValueError("You cannot catch yourself.")
 
+        self.get_player(catcher_id)
         target = self.get_player(target_id)
 
         if len(target["hand"]) != 1:
             raise ValueError("That player does not have one card.")
 
-        # UNO declaration tracking will be added in the
-        # room/game integration stage.
+        if target_id in self.uno_declared:
+            raise ValueError("That player already called UNO.")
+
+        drawn = self._draw_cards(target, UNO_PENALTY_CARDS)
+
         return {
+            "catcher_id": catcher_id,
             "caught_player_id": target_id,
-            "penalty_cards": 1,
+            "penalty_cards": len(drawn),
         }
+
+    def auto_pass(self, player_id):
+        """
+        Take the current turn for a player who is offline:
+        keep a pending drawn card, accept a stacked penalty,
+        or draw one card, and always end the turn.
+        """
+        if self.round_over:
+            return None
+
+        if player_id != self.get_current_player()["id"]:
+            return None
+
+        if self.drawn_card_id:
+            self._advance_turn()
+            return {"action": "kept_drawn_card"}
+
+        if self.pending_draw_amount:
+            result = self.draw_card(player_id)
+            return {"action": "penalty", "cards": len(result["cards"])}
+
+        player = self.get_player(player_id)
+        try:
+            drawn = self._draw_cards(player, 1)
+        except RuntimeError:
+            drawn = []
+
+        self._advance_turn()
+        return {"action": "drew", "cards": len(drawn)}
+
+    def remove_player(self, player_id):
+        """
+        Remove a player from the round. Their cards go to the bottom
+        of the draw pile. If one player remains, they win the round.
+        """
+        index = next(
+            (
+                i for i, player in enumerate(self.players)
+                if player["id"] == player_id
+            ),
+            None,
+        )
+
+        if index is None:
+            return
+
+        was_current = index == self.current_index
+        player = self.players.pop(index)
+
+        self.deck[:0] = player["hand"]
+        self.uno_declared.discard(player_id)
+
+        if self.round_over:
+            self.current_index %= max(len(self.players), 1)
+            return
+
+        if len(self.players) == 1:
+            self.round_over = True
+            self.winner_id = self.players[0]["id"]
+            self.current_index = 0
+            self.pending_draw_type = None
+            self.pending_draw_amount = 0
+            self.drawn_card_id = None
+            return
+
+        if was_current:
+            # Pass the turn to whoever was next, and drop any
+            # penalty or draw decision that belonged to the leaver.
+            self.pending_draw_type = None
+            self.pending_draw_amount = 0
+            self.drawn_card_id = None
+
+            if self.direction == 1:
+                self.current_index = index % len(self.players)
+            else:
+                self.current_index = (index - 1) % len(self.players)
+
+        elif index < self.current_index:
+            self.current_index -= 1
 
     def calculate_round_points(self):
         if not self.round_over or not self.winner_id:

@@ -1,6 +1,7 @@
 
 import random
 import string
+import time
 import uuid
 
 from game.engine import UnoGame
@@ -60,6 +61,15 @@ class Room:
         self.status = "waiting"
         self.match_over = False
         self.match_winner_id = None
+
+        # Used to clean up abandoned rooms.
+        self.last_active = time.monotonic()
+
+    def touch(self):
+        self.last_active = time.monotonic()
+
+    def is_empty(self):
+        return not self.players
 
     @staticmethod
     def _clean_name(name):
@@ -125,11 +135,11 @@ class Room:
         player["connected"] = False
 
     def remove_player(self, player_id):
-        if self.status == "playing":
-            raise ValueError(
-                "A player cannot leave while a round is in progress."
-            )
-
+        """
+        Remove a player at any stage. During a round their cards
+        leave the game; if only one player is left, that player
+        wins the round.
+        """
         player = self.get_player(player_id)
 
         self.players.remove(player)
@@ -137,7 +147,49 @@ class Room:
         if player_id == self.host_id and self.players:
             self.host_id = self.players[0]["id"]
 
+        if self.game and self.game.has_player(player_id):
+            self.game.remove_player(player_id)
+
+            if (
+                self.status == "playing"
+                and self.game.round_over
+                and self.players
+            ):
+                self.finish_round()
+
         return player
+
+    def skip_offline_turn(self):
+        """
+        Auto-play the turn of the current player if they are offline.
+        Returns (player, result) when a turn was skipped, else None.
+        """
+        if self.status != "playing" or not self.game:
+            return None
+
+        if self.game.round_over:
+            return None
+
+        current_id = self.game.get_current_player()["id"]
+
+        try:
+            player = self.get_player(current_id)
+        except ValueError:
+            return None
+
+        if player["connected"]:
+            return None
+
+        # Don't play on if nobody is left online to watch.
+        if not any(item["connected"] for item in self.players):
+            return None
+
+        result = self.game.auto_pass(current_id)
+
+        if result is None:
+            return None
+
+        return player, result
 
     def update_settings(
         self,
@@ -280,6 +332,9 @@ class Room:
 
         if self.match_over:
             raise ValueError("The match has already finished.")
+
+        if len(self.players) < 2:
+            raise ValueError("At least two players are required.")
 
         self.current_round += 1
         self._start_new_round()

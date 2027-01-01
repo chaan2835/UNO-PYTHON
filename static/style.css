@@ -970,3 +970,62 @@ label {
         font-size: 13px;
     }
 }
+
+/* Leave buttons */
+.danger-btn {
+    background: #b91c1c;
+}
+
+.danger-btn:hover:not(:disabled) {
+    background: #991b1b;
+}
+
+/* Catch-UNO button on another player's panel */
+.catch-btn {
+    display: block;
+    margin-top: 10px;
+    padding: 5px 10px;
+    border-radius: 20px;
+    background: #f97316;
+    font-size: 11px;
+    font-weight: 900;
+}
+
+.catch-btn:hover:not(:disabled) {
+    background: #ea580c;
+}
+
+/* Player has called UNO */
+.uno-called {
+    display: inline-block;
+    margin-top: 8px;
+    padding: 3px 8px;
+    border-radius: 20px;
+    background: #dc2626;
+    color: white;
+    font-size: 10px;
+    font-weight: 900;
+}
+
+/* Offline marker on player panels */
+.game-player.offline {
+    opacity: 0.6;
+}
+
+/* The playable card the player just drew */
+.uno-player-card.just-drawn {
+    outline: 4px solid #facc15;
+    outline-offset: 2px;
+}
+
+.voice-status {
+    margin-top: 8px;
+    text-align: center;
+    color: #cbd5e1;
+    font-size: 13px;
+}
+
+#cancelColorBtn {
+    margin-top: 18px;
+    width: 100%;
+}

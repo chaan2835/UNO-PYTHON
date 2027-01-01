@@ -55,7 +55,11 @@ class ConnectionManager:
         websocket: WebSocket,
         message: dict,
     ):
-        await websocket.send_json(message)
+        # The socket may already be closing (e.g. right after "leave").
+        try:
+            await websocket.send_json(message)
+        except Exception:
+            self.disconnect(websocket)
 
     async def broadcast(
         self,
@@ -112,7 +116,17 @@ class ConnectionManager:
             player_id = info["player_id"]
 
             try:
-                player = room.get_player(player_id)
+                room.get_player(player_id)
+
+                in_game = bool(room.game) and room.game.has_player(player_id)
+
+                drawn_card_id = None
+                if (
+                    in_game
+                    and room.game.drawn_card_id
+                    and room.game.get_current_player()["id"] == player_id
+                ):
+                    drawn_card_id = room.game.drawn_card_id
 
                 message = {
                     "type": "game_state",
@@ -120,8 +134,9 @@ class ConnectionManager:
                     "your_player_id": player_id,
                     "your_hand": (
                         room.game.get_player_hand(player_id)
-                        if room.game else []
+                        if in_game else []
                     ),
+                    "your_drawn_card_id": drawn_card_id,
                 }
 
                 await connection.send_json(message)
