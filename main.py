@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import os
+import re
 import time
 from contextlib import asynccontextmanager
 
@@ -90,12 +91,47 @@ app.mount(
 # HTTP ROUTES
 # --------------------------------------------------
 
+ROOM_CODE_PATTERN = re.compile(r"^[A-Z0-9]{6}$")
+
+
+def public_base_url(request: Request):
+    """
+    The site's public address. Render terminates HTTPS at its proxy,
+    so the app itself sees http; X-Forwarded-Proto has the real scheme.
+    """
+    scheme = request.headers.get("x-forwarded-proto", request.url.scheme)
+    scheme = scheme.split(",")[0].strip() or "http"
+    host = request.headers.get("host", request.url.netloc)
+    return f"{scheme}://{host}"
+
+
 @app.get("/", response_class=HTMLResponse)
 async def home(request: Request):
+    base_url = public_base_url(request)
+
+    room_code = request.query_params.get("room", "").strip().upper()
+    if not ROOM_CODE_PATTERN.match(room_code):
+        room_code = ""
+
+    # Open Graph tags give invite links a preview card in WhatsApp etc.
+    if room_code:
+        share_title = f"Join my UNO game \u2022 Room {room_code}"
+        share_description = "Tap to join the room and play UNO with friends online."
+        page_url = f"{base_url}/?room={room_code}"
+    else:
+        share_title = "UNO Multiplayer"
+        share_description = "Create a room and play UNO with friends online."
+        page_url = f"{base_url}/"
+
     return templates.TemplateResponse(
         request=request,
         name="index.html",
-        context={},
+        context={
+            "share_title": share_title,
+            "share_description": share_description,
+            "share_image": f"{base_url}/static/og-image.jpg",
+            "page_url": page_url,
+        },
     )
 
 

@@ -1255,11 +1255,30 @@
         return `${window.location.origin}/?room=${encodeURIComponent(roomCode)}`;
     }
 
+    // Links from a local server (127.0.0.1 / localhost) don't work for others.
+    function isLocalOnlyAddress() {
+        return ["localhost", "127.0.0.1", "::1", "[::1]"].includes(
+            window.location.hostname
+        );
+    }
+
+    function confirmLocalShare() {
+        if (!isLocalOnlyAddress()) return true;
+
+        return window.confirm(
+            "This game is running on your own computer, so this link only " +
+            "works on this computer. Friends need the room from the online site. " +
+            "Share anyway?"
+        );
+    }
+
     async function copyRoomCode() {
         if (!roomCode) {
             notify("Room code is not available.");
             return;
         }
+
+        if (!confirmLocalShare()) return;
 
         const inviteUrl = getInviteUrl();
 
@@ -1276,6 +1295,8 @@
             notify("Room code is not available.");
             return;
         }
+
+        if (!confirmLocalShare()) return;
 
         const inviteUrl = getInviteUrl();
 
