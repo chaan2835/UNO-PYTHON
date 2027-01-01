@@ -152,6 +152,7 @@ class UnoGame:
             "round_over": self.round_over,
             "winner_id": self.winner_id,
             "awaiting_draw_decision": self.drawn_card_id is not None,
+            "deck_count": len(self.deck),
             "uno_declared": sorted(self.uno_declared),
         }
 

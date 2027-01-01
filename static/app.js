@@ -56,7 +56,11 @@
     let leaveResolver = null;
     let settingsDirty = false;
 
+    const BASE_TITLE = document.title;
+
     // Voice chat state
+    let iceServers = ICE_SERVERS;
+    let hasTurnRelay = false;
     let voiceActive = false;
     let localStream = null;
     const voicePeers = new Map(); // player id -> { pc, audio, pendingCandidates }
@@ -552,6 +556,10 @@
     function renderState() {
         if (!roomState) return;
 
+        if (roomState.status !== "playing") {
+            document.title = BASE_TITLE;
+        }
+
         if (roomState.status === "waiting") {
             showScreen("lobbyScreen");
             renderLobby();
@@ -707,6 +715,34 @@
             $("turnMessage").classList.toggle("my-turn", isMyTurn);
         }
 
+        // Whole-screen turn state drives the highlight styling.
+        if ($("gameScreen")) {
+            $("gameScreen").classList.toggle("my-turn", isMyTurn);
+        }
+
+        if ($("handTitle")) {
+            $("handTitle").textContent = isMyTurn
+                ? (awaitingDecision ? "Play the card you drew or keep it" : "Your turn: pick a card")
+                : "Your Cards";
+        }
+
+        // Show the turn in the browser tab too.
+        document.title = isMyTurn ? "\u25B6 Your turn \u00B7 UNO" : BASE_TITLE;
+
+        if ($("directionIndicator")) {
+            const clockwise = game.direction !== -1;
+            $("directionIndicator").textContent = clockwise ? "\u21BB" : "\u21BA";
+            $("directionIndicator").classList.toggle("reversed", !clockwise);
+            $("directionIndicator").title = clockwise
+                ? "Play goes left to right"
+                : "Play goes right to left";
+        }
+
+        if ($("deckCount")) {
+            $("deckCount").textContent =
+                typeof game.deck_count === "number" ? `(${game.deck_count})` : "";
+        }
+
         const playersContainer = $("gamePlayers");
 
         if (playersContainer) {
@@ -725,6 +761,12 @@
                 if (isMe) item.classList.add("my-player");
                 if (!player.connected) item.classList.add("offline");
                 if (isCurrentTurn) item.setAttribute("aria-current", "true");
+
+                const avatar = makeSpan(
+                    "player-avatar",
+                    (player.name || "?").trim().charAt(0).toUpperCase()
+                );
+                item.appendChild(avatar);
 
                 const name = document.createElement("strong");
                 name.textContent =
@@ -776,7 +818,7 @@
             });
         }
 
-        renderTopCard(game.top_card);
+        renderTopCard(game.top_card, game.current_color);
         renderCurrentColor(game.current_color, game.top_card);
 
         if ($("pendingDrawMessage")) {
@@ -812,7 +854,9 @@
     // TOP CARD
     // --------------------------------------------------
 
-    function renderTopCard(card) {
+    let lastTopCardId = null;
+
+    function renderTopCard(card, currentColor) {
         const element = $("topCard");
 
         if (!element) return;
@@ -823,9 +867,105 @@
             return;
         }
 
-        const wild = card.value === "wild" || card.value === "wild4";
-        element.className = `uno-card ${wild ? card.value : (card.color || "")}`;
-        element.textContent = formatCardValue(card.value);
+        element.className = `uno-card face ${cardColorClass(card)}`;
+        fillCardFace(element, card);
+
+        // Small "slap" animation when a new card lands.
+        if (lastTopCardId && lastTopCardId !== card.id) {
+            element.classList.remove("just-played");
+            void element.offsetWidth;
+            element.classList.add("just-played");
+        }
+
+        lastTopCardId = card.id;
+
+        const glow = $("discardGlow");
+
+        if (glow) {
+            const color = String(currentColor || card.color || "").toLowerCase();
+            glow.className = "discard-glow";
+
+            if (["red", "blue", "green", "yellow"].includes(color)) {
+                glow.classList.add(`glow-${color}`);
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // CARD FACES
+    // --------------------------------------------------
+
+    const CARD_SYMBOLS = {
+        skip: "\u2298",    // ⊘
+        reverse: "\u21C4", // ⇄
+        draw2: "+2",
+        wild: "W",
+        wild4: "+4"
+    };
+
+    const CARD_NAMES = {
+        skip: "skip",
+        reverse: "reverse",
+        draw2: "draw two",
+        wild: "wild",
+        wild4: "wild draw four"
+    };
+
+    function isWild(card) {
+        return card.value === "wild" || card.value === "wild4";
+    }
+
+    function cardColorClass(card) {
+        return isWild(card) ? "wild" : (card.color || "");
+    }
+
+    function describeCard(card) {
+        const name = CARD_NAMES[card.value] || card.value;
+        return isWild(card) ? name : `${card.color} ${name}`;
+    }
+
+    function makeSpan(className, text) {
+        const span = document.createElement("span");
+        span.className = className;
+
+        if (text !== undefined) {
+            span.textContent = text;
+        }
+
+        return span;
+    }
+
+    // Builds a UNO-style face: corner marks and a tilted white oval.
+    function fillCardFace(element, card) {
+        const symbol = CARD_SYMBOLS[card.value] || card.value;
+
+        const oval = makeSpan("card-oval");
+        oval.appendChild(makeSpan("card-center", symbol));
+
+        element.replaceChildren(
+            makeSpan("card-corner top", symbol),
+            oval,
+            makeSpan("card-corner bottom", symbol)
+        );
+
+        element.setAttribute("aria-label", describeCard(card));
+        element.title = describeCard(card);
+    }
+
+    // Mirrors the server rule in engine.UnoGame._is_playable.
+    function canPlayCard(card, game) {
+        if (!game) return false;
+
+        if (game.pending_draw_amount) {
+            return card.value === game.pending_draw_type;
+        }
+
+        if (isWild(card)) return true;
+
+        return (
+            card.color === game.current_color ||
+            card.value === game.top_card?.value
+        );
     }
 
     function renderCurrentColor(currentColor, topCard) {
@@ -851,18 +991,6 @@
         }
     }
 
-    function formatCardValue(value) {
-        const names = {
-            skip: "SKIP",
-            reverse: "REV",
-            draw2: "+2",
-            wild: "WILD",
-            wild4: "+4"
-        };
-
-        return names[value] || value;
-    }
-
     // --------------------------------------------------
     // PLAYER HAND
     // --------------------------------------------------
@@ -886,31 +1014,24 @@
             const button = document.createElement("button");
 
             button.type = "button";
-            button.className =
-                `uno-player-card ${
-                    card.value === "wild" || card.value === "wild4"
-                        ? card.value
-                        : card.color
-                }`;
+            button.className = `uno-player-card face ${cardColorClass(card)}`;
 
             if (myDrawnCardId && card.id === myDrawnCardId) {
                 button.classList.add("just-drawn");
             }
 
-            const value = document.createElement("span");
-            value.textContent = formatCardValue(card.value);
-
-            const color = document.createElement("small");
-            color.textContent = card.color;
-
-            button.append(value, color);
+            fillCardFace(button, card);
 
             button.addEventListener("click", () => playCard(card));
 
             // After drawing a playable card, only that card can be played.
-            button.disabled =
-                !isMyTurn ||
-                Boolean(myDrawnCardId && card.id !== myDrawnCardId);
+            const playable =
+                isMyTurn &&
+                canPlayCard(card, game) &&
+                !(myDrawnCardId && card.id !== myDrawnCardId);
+
+            button.disabled = !playable;
+            button.classList.toggle("playable", playable);
 
             container.appendChild(button);
         });
@@ -1043,6 +1164,8 @@
         clearSession();
         setConnectionStatus(false);
         showScreen("homeScreen");
+        document.title = BASE_TITLE;
+        lastTopCardId = null;
 
         if ($("colorModal")) {
             $("colorModal").hidden = true;
@@ -1281,6 +1404,19 @@
             return;
         }
 
+        // Load STUN/TURN servers configured on the server.
+        try {
+            const config = await apiRequest("/api/ice-servers");
+
+            if (Array.isArray(config.ice_servers) && config.ice_servers.length) {
+                iceServers = config.ice_servers;
+                hasTurnRelay = Boolean(config.has_turn);
+            }
+        } catch {
+            iceServers = ICE_SERVERS;
+            hasTurnRelay = false;
+        }
+
         try {
             localStream = await navigator.mediaDevices.getUserMedia({
                 audio: { echoCancellation: true, noiseSuppression: true },
@@ -1332,7 +1468,7 @@
     function createVoicePeer(peerId) {
         closeVoicePeer(peerId);
 
-        const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+        const pc = new RTCPeerConnection({ iceServers });
         const audio = document.createElement("audio");
 
         audio.autoplay = true;
@@ -1365,7 +1501,12 @@
 
         pc.onconnectionstatechange = () => {
             if (pc.connectionState === "failed") {
-                notify(`Voice connection to ${playerNameById(peerId)} failed.`);
+                notify(
+                    hasTurnRelay
+                        ? `Voice connection to ${playerNameById(peerId)} failed.`
+                        : `Voice connection to ${playerNameById(peerId)} failed. ` +
+                          "Your networks block direct audio; a TURN relay server is needed."
+                );
             }
 
             updateVoiceUi();

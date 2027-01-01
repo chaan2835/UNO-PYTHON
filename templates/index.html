@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>UNO Multiplayer</title>
-    <link rel="stylesheet" href="/static/style.css?v=20270101-1">
+    <link rel="stylesheet" href="/static/style.css?v=20270102-1">
 </head>
 <body>
     <div class="app-container">
@@ -283,32 +283,43 @@
                 <div id="gamePlayers" class="game-players"></div>
 
                 <div class="game-board">
-                    <div class="deck-area">
-                        <div class="card-pile">
-                            <h3>Draw pile</h3>
+                    <div class="table-felt">
+                        <div class="pile">
                             <button
                                 type="button"
                                 id="drawCardBtn"
-                                class="deck-card"
+                                class="draw-stack"
                                 aria-label="Draw a card"
                             >
-                                UNO
+                                <span class="card-back-face">
+                                    <span class="card-back-oval">UNO</span>
+                                </span>
                             </button>
+                            <span class="pile-label">
+                                Draw pile
+                                <span id="deckCount" class="pile-count"></span>
+                            </span>
                         </div>
 
-                        <div class="card-pile">
-                            <h3>Discard pile</h3>
-                            <div id="topDiscardCard" class="discard-card">
-                                --
+                        <div
+                            id="directionIndicator"
+                            class="direction-indicator"
+                            aria-label="Play direction"
+                            title="Play direction"
+                        >&#8635;</div>
+
+                        <div class="pile">
+                            <div id="discardGlow" class="discard-glow">
+                                <div id="topDiscardCard" class="uno-card">--</div>
                             </div>
-                            <p>
-                                Current colour:
+                            <span class="pile-label">
+                                Colour
                                 <strong id="currentColorDisplay" class="current-color-badge" aria-live="polite">--</strong>
-                            </p>
+                            </span>
                         </div>
                     </div>
 
-                    <div id="gameMessage" class="game-message"></div>
+                    <div id="gameMessage" class="game-message pending-draw-message" hidden></div>
 
                     <div class="game-actions">
                         <button type="button" id="keepCardBtn" class="secondary-btn" hidden>
@@ -330,9 +341,9 @@
 
                     <p id="voiceStatus" class="voice-status">Voice chat is off</p>
 
-                    <div class="hand-section">
+                    <div id="handSection" class="hand-section">
                         <div class="section-heading">
-                            <h3>Your Cards</h3>
+                            <h3 id="handTitle">Your Cards</h3>
                             <span id="handCardCount">0 Cards</span>
                         </div>
 
@@ -417,10 +428,10 @@
         </div>
 
         <!-- NOTIFICATION -->
-        <div id="notification" class="notification" aria-live="polite"></div>
+        <div id="notification" class="notification" aria-live="polite" hidden></div>
 
     </div>
 
-    <script src="/static/app.js?v=20270101-1"></script>
+    <script src="/static/app.js?v=20270102-1"></script>
 </body>
 </html>

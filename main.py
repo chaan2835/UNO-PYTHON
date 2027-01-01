@@ -108,6 +108,39 @@ async def health():
     }
 
 
+@app.get("/api/ice-servers")
+async def api_ice_servers():
+    """
+    WebRTC servers for voice chat. STUN alone fails on many mobile
+    and office networks, so a TURN relay can be configured through
+    environment variables (set them in the Render dashboard):
+
+      TURN_URLS        comma-separated, e.g.
+                       turn:global.relay.metered.ca:80,
+                       turns:global.relay.metered.ca:443?transport=tcp
+      TURN_USERNAME
+      TURN_CREDENTIAL
+    """
+    servers = [{"urls": ["stun:stun.l.google.com:19302"]}]
+
+    turn_urls = [
+        url.strip()
+        for url in os.environ.get("TURN_URLS", "").split(",")
+        if url.strip()
+    ]
+    username = os.environ.get("TURN_USERNAME", "")
+    credential = os.environ.get("TURN_CREDENTIAL", "")
+
+    if turn_urls and username and credential:
+        servers.append({
+            "urls": turn_urls,
+            "username": username,
+            "credential": credential,
+        })
+
+    return {"ice_servers": servers, "has_turn": len(servers) > 1}
+
+
 @app.post("/api/rooms")
 async def api_create_room(data: dict):
     try:
