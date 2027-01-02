@@ -2203,12 +2203,47 @@
         return ~(sign | (exponent << 4) | mantissa) & 0xff;
     }
 
-    // One audio context for voice (mic capture + playback). Playback goes
-    // through an <audio> element so iPhones in silent mode still play it.
+    // One audio context for voice (mic capture + playback).
     let voiceCtx = null;
-    let voiceOut = null;          // MediaStreamAudioDestinationNode
-    let voiceOutEl = null;        // <audio> element playing voiceOut
+    let voiceBus = null;          // gain -> compressor -> speakers
+    let silentLoopEl = null;      // keeps iPhones playing in silent mode
     let voiceWorkletReady = null; // promise for the capture worklet
+    let voicePlaybackErrorShown = false;
+
+    // Counters for troubleshooting (open the browser console and type
+    // unoVoiceStats to see them).
+    const voiceStats = { framesSent: 0, framesReceived: 0, framesPlayed: 0, lastError: null };
+    window.unoVoiceStats = voiceStats;
+
+    // A tiny silent WAV. Playing it (looped) through an <audio> element
+    // switches iPhones to "playback" audio, so Web Audio isn't muted by
+    // the silent switch.
+    function silentWavUrl() {
+        const samples = 800;
+        const buffer = new ArrayBuffer(44 + samples);
+        const view = new DataView(buffer);
+        const text = (offset, value) => [...value].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
+
+        text(0, "RIFF");
+        view.setUint32(4, 36 + samples, true);
+        text(8, "WAVE");
+        text(12, "fmt ");
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);      // PCM
+        view.setUint16(22, 1, true);      // mono
+        view.setUint32(24, 8000, true);   // sample rate
+        view.setUint32(28, 8000, true);   // byte rate
+        view.setUint16(32, 1, true);      // block align
+        view.setUint16(34, 8, true);      // 8-bit
+        text(36, "data");
+        view.setUint32(40, samples, true);
+
+        for (let i = 0; i < samples; i++) {
+            view.setUint8(44 + i, 128);   // 8-bit silence
+        }
+
+        return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+    }
     let micStream = null;
     let micSource = null;
     let captureNode = null;
@@ -2229,17 +2264,30 @@
         try {
             voiceCtx = new AudioCtx();
 
-            if (voiceCtx.createMediaStreamDestination) {
-                voiceOut = voiceCtx.createMediaStreamDestination();
-                voiceOutEl = document.createElement("audio");
-                voiceOutEl.autoplay = true;
-                voiceOutEl.setAttribute("playsinline", "");
-                voiceOutEl.hidden = true;
-                voiceOutEl.srcObject = voiceOut.stream;
-                document.body.appendChild(voiceOutEl);
-            }
+            // Slight boost with a compressor so phone speakers are loud
+            // enough without clipping.
+            const gain = voiceCtx.createGain();
+            gain.gain.value = 1.8;
+
+            const compressor = voiceCtx.createDynamicsCompressor();
+            compressor.threshold.value = -12;
+            compressor.ratio.value = 6;
+
+            gain.connect(compressor);
+            compressor.connect(voiceCtx.destination);
+            voiceBus = gain;
+
+            voiceCtx.onstatechange = updateVoiceUi;
+
+            silentLoopEl = document.createElement("audio");
+            silentLoopEl.src = silentWavUrl();
+            silentLoopEl.loop = true;
+            silentLoopEl.setAttribute("playsinline", "");
+            silentLoopEl.hidden = true;
+            document.body.appendChild(silentLoopEl);
         } catch (error) {
             console.error("Audio setup failed:", error);
+            voiceStats.lastError = String(error);
             voiceCtx = null;
         }
 
@@ -2261,8 +2309,8 @@
             ctx.resume().then(updateVoiceUi).catch(() => {});
         }
 
-        if (voiceOutEl && voiceOutEl.paused) {
-            voiceOutEl.play().catch(() => {});
+        if (silentLoopEl && silentLoopEl.paused) {
+            silentLoopEl.play().catch(() => {});
         }
     }
 
@@ -2476,6 +2524,7 @@
         }
 
         socket.send(encoded.buffer);
+        voiceStats.framesSent += 1;
         markSpeaking(playerId);
     }
 
@@ -2496,19 +2545,51 @@
             renderState();
         }
 
+        voiceStats.framesReceived += 1;
+
         const ctx = ensureVoiceAudio();
 
         // Audio is still locked until the player taps the page.
         if (!ctx || ctx.state !== "running") {
+            if (ctx && ctx.state !== "closed") {
+                ctx.resume().catch(() => {});
+            }
             updateVoiceUi();
             return;
         }
 
-        const audioBuffer = voiceCtx.createBuffer(1, payload.length, VOICE_RATE);
-        const channel = audioBuffer.getChannelData(0);
+        try {
+            playVoiceFrame(ctx, senderId, payload);
+            voiceStats.framesPlayed += 1;
+        } catch (error) {
+            voiceStats.lastError = `${error && error.name}: ${error && error.message}`;
+            console.error("Voice playback failed:", error);
 
-        for (let i = 0; i < payload.length; i++) {
-            channel[i] = MULAW_DECODE[payload[i]];
+            if (!voicePlaybackErrorShown) {
+                voicePlaybackErrorShown = true;
+                notify(`Voice can't play on this device (${voiceStats.lastError}). Try Chrome or Safari.`);
+            }
+        }
+    }
+
+    // Decode mu-law, convert 16 kHz to the device's own sample rate
+    // (some browsers refuse 16 kHz buffers), and schedule it.
+    function playVoiceFrame(ctx, senderId, payload) {
+        const ratio = ctx.sampleRate / VOICE_RATE;
+        const length = Math.max(1, Math.round(payload.length * ratio));
+        const audioBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
+        const channel = audioBuffer.getChannelData(0);
+        const last = payload.length - 1;
+
+        for (let i = 0; i < length; i++) {
+            const position = i / ratio;
+            const index = Math.floor(position);
+            const next = index < last ? index + 1 : last;
+            const fraction = position - index;
+
+            channel[i] =
+                MULAW_DECODE[payload[index]] * (1 - fraction) +
+                MULAW_DECODE[payload[next]] * fraction;
         }
 
         // Schedule frames back-to-back per speaker, with a small jitter
@@ -2523,19 +2604,9 @@
             speaker.nextTime = now + VOICE_JITTER_SECONDS;
         }
 
-        // Prefer the <audio> element route (works in iPhone silent mode);
-        // fall back to the speakers directly if it isn't playing.
-        const output = voiceOut && voiceOutEl && !voiceOutEl.paused
-            ? voiceOut
-            : voiceCtx.destination;
-
-        if (voiceOutEl && voiceOutEl.paused) {
-            voiceOutEl.play().catch(() => {});
-        }
-
-        const source = voiceCtx.createBufferSource();
+        const source = ctx.createBufferSource();
         source.buffer = audioBuffer;
-        source.connect(output);
+        source.connect(voiceBus || ctx.destination);
         source.start(speaker.nextTime);
 
         speaker.nextTime += audioBuffer.duration;
