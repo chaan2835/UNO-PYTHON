@@ -20,7 +20,7 @@
     <meta property="og:image:height" content="630">
     <meta property="og:image:alt" content="UNO Multiplayer">
     <meta name="twitter:card" content="summary_large_image">
-    <link rel="stylesheet" href="/static/style.css?v=20270106-2">
+    <link rel="stylesheet" href="/static/style.css?v=20270107-1">
 </head>
 <body>
     <div class="app-container">
@@ -354,7 +354,7 @@
                         </button>
 
                         <button type="button" id="voiceToggleBtn" class="secondary-btn">
-                            Join Voice
+                            Turn On Mic
                         </button>
 
                         <button type="button" id="gameLeaveBtn" class="danger-btn">
@@ -362,7 +362,8 @@
                         </button>
                     </div>
 
-                    <p id="voiceStatus" class="voice-status">Voice chat is off</p>
+                    <p id="voiceStatus" class="voice-status">Press Turn On Mic to talk with everyone.</p>
+                    <div id="micLevel" class="mic-level" hidden title="Your microphone level"><span></span></div>
 
                     <div id="handSection" class="hand-section">
                         <div class="section-heading">
@@ -455,6 +456,6 @@
 
     </div>
 
-    <script src="/static/app.js?v=20270106-2"></script>
+    <script src="/static/app.js?v=20270107-1"></script>
 </body>
 </html>

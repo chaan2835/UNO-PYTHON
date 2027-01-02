@@ -561,10 +561,12 @@ async def relay_voice(room, player_id, frame):
 
     members = voice_members.get(room.code)
 
+    # Only players who turned their mic on can talk...
     if not members or player_id not in members:
         return
 
-    listeners = members - {player_id}
+    # ...but everyone else in the room hears them, mic on or not.
+    listeners = {player["id"] for player in room.players} - {player_id}
 
     if not listeners:
         return
@@ -603,6 +605,19 @@ async def websocket_endpoint(
     )
 
     await update_room(room)
+
+    # Tell the (re)connecting player who currently has their mic on.
+    await manager.send_personal(
+        websocket,
+        {
+            "type": "voice_peers",
+            "peers": [
+                {"player_id": peer_id}
+                for peer_id in voice_members.get(room.code, set())
+                if peer_id != player_id
+            ],
+        },
+    )
 
     try:
         while True:

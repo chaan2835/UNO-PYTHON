@@ -1658,6 +1658,25 @@ label {
     box-shadow: 0 0 0 3px #22c55e, 0 0 14px #22c55e;
 }
 
+/* Live microphone level under the voice status */
+.mic-level {
+    width: 180px;
+    height: 7px;
+    margin: 6px auto 0;
+    border-radius: 999px;
+    background: #0007;
+    overflow: hidden;
+}
+
+.mic-level span {
+    display: block;
+    width: 0%;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #22c55e, #facc15);
+    transition: width 0.08s linear;
+}
+
 #voiceToggleBtn.voice-on {
     background: #15803d;
 }

@@ -2169,7 +2169,7 @@
     const VOICE_ID_BYTES = 36;
     const VOICE_JITTER_SECONDS = 0.12;  // buffer to smooth network jitter
     const VOICE_MAX_DELAY_SECONDS = 0.6; // drop backlog beyond this
-    const VOICE_SILENCE_RMS = 0.012;    // below this we don't send
+    const VOICE_SILENCE_RMS = 0.004;    // below this we don't send (quiet mics still pass)
     const VOICE_HANGOVER_MS = 350;      // keep sending briefly after speech
 
     const MULAW_DECODE = (() => {
@@ -2203,24 +2203,92 @@
         return ~(sign | (exponent << 4) | mantissa) & 0xff;
     }
 
+    // One audio context for voice (mic capture + playback). Playback goes
+    // through an <audio> element so iPhones in silent mode still play it.
     let voiceCtx = null;
+    let voiceOut = null;          // MediaStreamAudioDestinationNode
+    let voiceOutEl = null;        // <audio> element playing voiceOut
+    let voiceWorkletReady = null; // promise for the capture worklet
     let micStream = null;
     let micSource = null;
     let captureNode = null;
     let captureSink = null;
     let lastSpeechAt = 0;
-    const voiceMembers = new Set();       // player ids currently in voice
+    const voiceMembers = new Set();       // player ids with their mic on
     const remoteVoices = new Map();       // player id -> { nextTime }
     const speakingUntil = new Map();      // player id -> timestamp (ms)
     const voiceTextDecoder = new TextDecoder();
 
+    function ensureVoiceAudio() {
+        if (voiceCtx) return voiceCtx;
+
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+
+        if (!AudioCtx) return null;
+
+        try {
+            voiceCtx = new AudioCtx();
+
+            if (voiceCtx.createMediaStreamDestination) {
+                voiceOut = voiceCtx.createMediaStreamDestination();
+                voiceOutEl = document.createElement("audio");
+                voiceOutEl.autoplay = true;
+                voiceOutEl.setAttribute("playsinline", "");
+                voiceOutEl.hidden = true;
+                voiceOutEl.srcObject = voiceOut.stream;
+                document.body.appendChild(voiceOutEl);
+            }
+        } catch (error) {
+            console.error("Audio setup failed:", error);
+            voiceCtx = null;
+        }
+
+        return voiceCtx;
+    }
+
+    function voiceAudioReady() {
+        return Boolean(voiceCtx && voiceCtx.state === "running");
+    }
+
+    // Browsers only allow audio after the player taps or clicks, so
+    // unlock it on any interaction with the page.
+    function unlockVoiceAudio() {
+        const ctx = ensureVoiceAudio();
+
+        if (!ctx) return;
+
+        if (ctx.state !== "running") {
+            ctx.resume().then(updateVoiceUi).catch(() => {});
+        }
+
+        if (voiceOutEl && voiceOutEl.paused) {
+            voiceOutEl.play().catch(() => {});
+        }
+    }
+
+    function voiceUnsupportedMessage() {
+        const ua = navigator.userAgent || "";
+
+        if (/WhatsApp|FBAN|FBAV|Instagram|Line\//i.test(ua) || /; wv\)/.test(ua)) {
+            return "Voice chat doesn't work inside the WhatsApp/in-app browser. " +
+                "Open the game link in Chrome or Safari.";
+        }
+
+        return "Voice chat needs Chrome, Edge, Firefox or Safari with a microphone.";
+    }
+
     function updateVoiceUi() {
         const button = $("voiceToggleBtn");
         const status = $("voiceStatus");
+        const meter = $("micLevel");
 
         if (button) {
-            button.textContent = voiceActive ? "Leave Voice" : "Join Voice";
+            button.textContent = voiceActive ? "Turn Off Mic" : "Turn On Mic";
             button.classList.toggle("voice-on", voiceActive);
+        }
+
+        if (meter) {
+            meter.hidden = !voiceActive;
         }
 
         if (!status) return;
@@ -2229,33 +2297,39 @@
             .filter(id => String(id) !== String(playerId))
             .map(playerNameById);
 
+        if (others.length && !voiceAudioReady()) {
+            status.textContent = `${others.join(", ")} ${others.length === 1 ? "has" : "have"} the mic on. ` +
+                "Tap anywhere to hear voice chat.";
+            return;
+        }
+
         if (!voiceActive) {
             status.textContent = others.length
-                ? `In voice: ${others.join(", ")}. Press Join Voice to talk.`
-                : "Voice chat is off";
+                ? `You can hear ${others.join(", ")}. Press Turn On Mic to talk.`
+                : "Press Turn On Mic to talk with everyone.";
             return;
         }
 
         status.textContent = others.length
-            ? `Voice on with ${others.join(", ")}. Use headphones to avoid echo.`
-            : "Voice on: waiting for others to join voice";
+            ? `Your mic is on. Also talking: ${others.join(", ")}. Use headphones to avoid echo.`
+            : "Your mic is on. Everyone in the room can hear you.";
     }
 
     async function startVoice() {
         if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-            notify("Voice chat needs HTTPS and a browser with microphone support.");
+            notify(voiceUnsupportedMessage());
             return;
         }
 
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        // Create/resume audio inside the click so browsers allow sound.
+        const ctx = ensureVoiceAudio();
 
-        if (!AudioCtx || !window.AudioWorkletNode) {
-            notify("This browser does not support voice chat. Try Chrome, Edge, Firefox or Safari.");
+        if (!ctx || !window.AudioWorkletNode) {
+            notify(voiceUnsupportedMessage());
             return;
         }
 
-        // Create the audio context inside the click so browsers allow sound.
-        voiceCtx = new AudioCtx();
+        unlockVoiceAudio();
 
         try {
             micStream = await navigator.mediaDevices.getUserMedia({
@@ -2268,17 +2342,32 @@
                 video: false
             });
 
-            await voiceCtx.audioWorklet.addModule("/static/voice-worklet.js?v=1");
+            voiceWorkletReady = voiceWorkletReady ||
+                ctx.audioWorklet.addModule("/static/voice-worklet.js?v=1");
 
-            if (voiceCtx.state === "suspended") {
-                await voiceCtx.resume();
+            try {
+                await voiceWorkletReady;
+            } catch (error) {
+                voiceWorkletReady = null; // allow a retry
+                throw error;
+            }
+
+            if (ctx.state !== "running") {
+                await ctx.resume();
             }
         } catch (error) {
             console.error("Voice start failed:", error);
+
+            const name = error && error.name;
             notify(
-                error && error.name === "NotAllowedError"
-                    ? "Microphone access was blocked. Allow the microphone and try again."
-                    : "Could not start voice chat on this device."
+                name === "NotAllowedError" || name === "SecurityError"
+                    ? "Microphone access was blocked. Allow the microphone for this site " +
+                      "(tap the lock icon next to the address) and try again."
+                    : name === "NotFoundError" || name === "OverconstrainedError"
+                        ? "No microphone was found on this device."
+                        : name === "NotReadableError"
+                            ? "Your microphone is being used by another app. Close it and try again."
+                            : "Could not start the microphone on this device."
             );
             stopVoice(false);
             return;
@@ -2334,15 +2423,20 @@
             micStream = null;
         }
 
-        if (voiceCtx) {
-            voiceCtx.close().catch(() => {});
-            voiceCtx = null;
-        }
-
-        remoteVoices.clear();
+        // Keep the audio context: the player still hears others.
         voiceMembers.delete(playerId);
         voiceActive = false;
+        setMicLevel(0);
         updateVoiceUi();
+    }
+
+    function setMicLevel(rms) {
+        const bar = $("micLevel")?.firstElementChild;
+
+        if (bar) {
+            // Speech is roughly 0.01-0.2 RMS; scale so normal talking fills most of it.
+            bar.style.width = `${Math.min(100, Math.round(Math.sqrt(rms) * 220))}%`;
+        }
     }
 
     function toggleVoice() {
@@ -2368,6 +2462,8 @@
         const rms = Math.sqrt(energy / samples.length);
         const now = performance.now();
 
+        setMicLevel(rms);
+
         if (rms >= VOICE_SILENCE_RMS) {
             lastSpeechAt = now;
         } else if (now - lastSpeechAt > VOICE_HANGOVER_MS) {
@@ -2383,14 +2479,30 @@
         markSpeaking(playerId);
     }
 
+    // Everyone hears players whose mic is on; your own mic doesn't need
+    // to be on to listen.
     function handleVoiceFrame(buffer) {
-        if (!voiceActive || !voiceCtx || buffer.byteLength <= VOICE_ID_BYTES) {
-            return;
-        }
+        if (buffer.byteLength <= VOICE_ID_BYTES) return;
 
         const bytes = new Uint8Array(buffer);
         const senderId = voiceTextDecoder.decode(bytes.subarray(0, VOICE_ID_BYTES));
         const payload = bytes.subarray(VOICE_ID_BYTES);
+
+        markSpeaking(senderId);
+
+        if (!voiceMembers.has(senderId)) {
+            voiceMembers.add(senderId);
+            updateVoiceUi();
+            renderState();
+        }
+
+        const ctx = ensureVoiceAudio();
+
+        // Audio is still locked until the player taps the page.
+        if (!ctx || ctx.state !== "running") {
+            updateVoiceUi();
+            return;
+        }
 
         const audioBuffer = voiceCtx.createBuffer(1, payload.length, VOICE_RATE);
         const channel = audioBuffer.getChannelData(0);
@@ -2411,15 +2523,23 @@
             speaker.nextTime = now + VOICE_JITTER_SECONDS;
         }
 
+        // Prefer the <audio> element route (works in iPhone silent mode);
+        // fall back to the speakers directly if it isn't playing.
+        const output = voiceOut && voiceOutEl && !voiceOutEl.paused
+            ? voiceOut
+            : voiceCtx.destination;
+
+        if (voiceOutEl && voiceOutEl.paused) {
+            voiceOutEl.play().catch(() => {});
+        }
+
         const source = voiceCtx.createBufferSource();
         source.buffer = audioBuffer;
-        source.connect(voiceCtx.destination);
+        source.connect(output);
         source.start(speaker.nextTime);
 
         speaker.nextTime += audioBuffer.duration;
         remoteVoices.set(senderId, speaker);
-
-        markSpeaking(senderId);
     }
 
     // Light up a player's seat while they talk.
@@ -2519,6 +2639,11 @@
 
         // Voice
         on("voiceToggleBtn", "click", toggleVoice);
+
+        // Unlock audio on the first tap/click/key so voice can be heard.
+        ["pointerdown", "touchend", "keydown"].forEach(type => {
+            document.addEventListener(type, unlockVoiceAudio, { capture: true, passive: true });
+        });
 
         // Sound effects on/off (remembered on this device)
         updateSoundButton();
