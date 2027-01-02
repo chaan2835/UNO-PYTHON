@@ -1674,6 +1674,182 @@ label {
     }
 }
 
+/* ---------- Sound toggle ---------- */
+
+.sound-toggle {
+    margin-left: 8px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: #ffffff14;
+    font-size: 17px;
+    line-height: 1.2;
+    vertical-align: middle;
+}
+
+.sound-toggle:hover:not(:disabled) {
+    background: #ffffff2a;
+}
+
+/* ---------- Shuffle / deal / win animation layers ---------- */
+
+.fx-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 160;
+    overflow: hidden;
+    pointer-events: auto; /* block play while animating */
+}
+
+.fx-deal-layer {
+    background: radial-gradient(ellipse at 50% 45%, #0f5c33ee 0%, #041a0ef2 75%);
+    transition: background 0.5s ease;
+}
+
+/* While dealing, the table shows through so players see cards arrive */
+.fx-deal-layer.fx-see-through {
+    background: radial-gradient(ellipse at 50% 45%, #0000 0%, #0006 80%);
+}
+
+.fx-title {
+    position: absolute;
+    top: 20%;
+    left: 50%;
+    transform: translateX(-50%);
+    color: #fde047;
+    font-size: clamp(24px, 5vw, 40px);
+    font-weight: 900;
+    letter-spacing: 1px;
+    white-space: nowrap;
+    text-shadow: 0 3px 0 #000a, 0 0 24px #facc1588;
+}
+
+.fx-deck {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 112px;
+    height: 164px;
+    margin: -82px 0 0 -56px;
+}
+
+.fx-card,
+.fx-fly {
+    position: absolute;
+    border-radius: 14px;
+    box-shadow: 0 6px 14px #0009;
+}
+
+.fx-card {
+    inset: 0;
+}
+
+.fx-fly {
+    position: fixed;
+    width: 70px;
+    height: 102px;
+    border-radius: 10px;
+    z-index: 3;
+}
+
+.fx-fly .card-back-face {
+    border-width: 3px !important;
+    border-radius: 10px !important;
+}
+
+.fx-fly .card-back-oval {
+    font-size: 18px !important;
+}
+
+/* Keep hand and discard hidden until the deal finishes */
+#gameScreen.fx-dealing #playerHand .uno-player-card,
+#gameScreen.fx-dealing .discard-glow {
+    opacity: 0;
+}
+
+/* Win celebration */
+.fx-win-layer {
+    background: radial-gradient(circle at 50% 40%, #0000 0%, #000c 75%);
+    perspective: 1200px;
+}
+
+.fx-win-layer.fx-flash::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: #fff;
+    animation: fxFlash 0.45s ease-out forwards;
+}
+
+@keyframes fxFlash {
+    from { opacity: 0.75; }
+    to   { opacity: 0; }
+}
+
+#gameScreen .uno-card.face.fx-win-card {
+    position: fixed;
+    z-index: 2;
+    margin: 0;
+    transform-style: preserve-3d;
+}
+
+#gameScreen .uno-card.face.fx-win-card.fx-glowing {
+    animation: fxWinGlow 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes fxWinGlow {
+    from { filter: drop-shadow(0 0 10px var(--win-glow)) drop-shadow(0 0 2px #fff); }
+    to   { filter: drop-shadow(0 0 34px var(--win-glow)) drop-shadow(0 0 8px #fff); }
+}
+
+.fx-shock {
+    position: absolute;
+    top: 40%;
+    left: 50%;
+    width: 120px;
+    height: 120px;
+    border: 6px solid #fde047;
+    border-radius: 50%;
+    box-shadow: 0 0 30px #fde047;
+}
+
+.fx-win-title {
+    position: absolute;
+    top: 3vh;
+    left: 50%;
+    z-index: 3;
+    color: #fde047;
+    font-size: clamp(64px, 13vw, 140px);
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: -2px;
+    white-space: nowrap;
+    -webkit-text-stroke: 3px #000;
+    text-shadow: 6px 6px 0 #e3242b, 0 0 40px #facc15;
+}
+
+.fx-win-subtitle {
+    position: absolute;
+    top: 66vh;
+    left: 50%;
+    z-index: 3;
+    padding: 12px 28px;
+    border: 3px solid #fff;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #fde047, #f59e0b);
+    color: #422006;
+    font-size: clamp(20px, 4vw, 34px);
+    font-weight: 900;
+    white-space: nowrap;
+    box-shadow: 0 10px 30px #000a;
+}
+
+.fx-confetti {
+    position: absolute;
+    z-index: 1;
+    border-radius: 2px;
+    box-shadow: 0 0 2px #0006;
+}
+
 @media (prefers-reduced-motion: reduce) {
     #gameScreen *,
     #gameScreen.my-turn .turn-indicator,

@@ -20,7 +20,7 @@
     <meta property="og:image:height" content="630">
     <meta property="og:image:alt" content="UNO Multiplayer">
     <meta name="twitter:card" content="summary_large_image">
-    <link rel="stylesheet" href="/static/style.css?v=20270105-2">
+    <link rel="stylesheet" href="/static/style.css?v=20270106-1">
 </head>
 <body>
     <div class="app-container">
@@ -280,7 +280,16 @@
             <section id="gameScreen" class="screen" hidden>
                 <div class="game-header">
                     <div>
-                        <h2>UNO Game</h2>
+                        <h2>
+                            UNO Game
+                            <button
+                                type="button"
+                                id="soundToggleBtn"
+                                class="sound-toggle"
+                                title="Sound on (click to mute)"
+                                aria-label="Sound on (click to mute)"
+                            >&#128266;</button>
+                        </h2>
                         <p>
                             Room:
                             <strong id="gameRoomCode"></strong>
@@ -446,6 +455,6 @@
 
     </div>
 
-    <script src="/static/app.js?v=20270105-2"></script>
+    <script src="/static/app.js?v=20270106-1"></script>
 </body>
 </html>

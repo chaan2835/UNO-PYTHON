@@ -571,23 +571,50 @@
     // RENDER ROOM STATE
     // --------------------------------------------------
 
+    // Status seen on the previous render; null right after page load,
+    // so a refresh mid-game doesn't replay the intro or celebration.
+    let lastStatus = null;
+
     function renderState() {
         if (!roomState) return;
 
-        if (roomState.status !== "playing") {
+        const status = roomState.status;
+        const previous = lastStatus;
+        lastStatus = status;
+
+        // Round just ended: celebrate the winning card, then show results.
+        if (status === "finished" && previous === "playing" && roomState.game) {
+            startWinCelebration();
+            return;
+        }
+
+        if (fx.celebrating) return;
+
+        if (status !== "playing") {
             document.title = BASE_TITLE;
             wasMyTurn = false;
         }
 
-        if (roomState.status === "waiting") {
+        if (status === "waiting") {
             showScreen("lobbyScreen");
             renderLobby();
             return;
         }
 
-        if (roomState.status === "playing") {
+        if (status === "playing") {
+            // New round (from the lobby or the results screen).
+            const newRound = previous !== null && previous !== "playing";
+
+            if (newRound) {
+                fx.intro = true;
+            }
+
             showScreen("gameScreen");
             renderGame();
+
+            if (newRound) {
+                startDealIntro();
+            }
             return;
         }
 
@@ -895,9 +922,14 @@
     let wasMyTurn = false;
     let unoPromptShown = false;
     let splashTimer = null;
-    let chimeCtx = null;
 
     function announceMyTurn() {
+        // Wait until the shuffle/deal intro has finished.
+        if (fx.intro) {
+            fx.turnAnnouncePending = true;
+            return;
+        }
+
         const splash = $("turnSplash");
 
         if (splash) {
@@ -920,40 +952,658 @@
         }
     }
 
-    // Short two-note chime. Browsers only allow sound after the player
-    // has clicked something on the page, which they will have by now.
+    // Short two-note chime.
     function playTurnChime() {
+        const ctx = sfxContext();
+
+        if (!ctx) return;
+
+        const start = ctx.currentTime + 0.02;
+        playTone(ctx, start, 880, 0.35, "sine", 0.25);
+        playTone(ctx, start + 0.14, 1318.5, 0.35, "sine", 0.25);
+    }
+
+    // --------------------------------------------------
+    // SOUND EFFECTS (generated with Web Audio, no files)
+    // --------------------------------------------------
+
+    const SOUND_KEY = "uno-sound";
+    let sfxCtx = null;
+    let noiseBuffer = null;
+
+    function soundEnabled() {
+        try {
+            return localStorage.getItem(SOUND_KEY) !== "off";
+        } catch {
+            return true;
+        }
+    }
+
+    function setSoundEnabled(enabled) {
+        try {
+            localStorage.setItem(SOUND_KEY, enabled ? "on" : "off");
+        } catch {
+            // Ignore storage errors.
+        }
+
+        updateSoundButton();
+    }
+
+    function updateSoundButton() {
+        const button = $("soundToggleBtn");
+
+        if (!button) return;
+
+        const on = soundEnabled();
+        button.textContent = on ? "\uD83D\uDD0A" : "\uD83D\uDD07"; // 🔊 / 🔇
+        button.title = on ? "Sound on (click to mute)" : "Sound off (click to unmute)";
+        button.setAttribute("aria-label", button.title);
+    }
+
+    // Browsers only allow sound after the player has clicked something,
+    // which everyone has done by the time a game starts.
+    function sfxContext() {
+        if (!soundEnabled()) return null;
+
         try {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
 
-            if (!AudioCtx) return;
+            if (!AudioCtx) return null;
 
-            chimeCtx = chimeCtx || new AudioCtx();
+            sfxCtx = sfxCtx || new AudioCtx();
 
-            if (chimeCtx.state === "suspended") {
-                chimeCtx.resume().catch(() => {});
+            if (sfxCtx.state === "suspended") {
+                sfxCtx.resume().catch(() => {});
             }
 
-            const start = chimeCtx.currentTime + 0.02;
-
-            [[880, 0], [1318.5, 0.14]].forEach(([frequency, offset]) => {
-                const osc = chimeCtx.createOscillator();
-                const gain = chimeCtx.createGain();
-
-                osc.type = "sine";
-                osc.frequency.value = frequency;
-
-                gain.gain.setValueAtTime(0.0001, start + offset);
-                gain.gain.exponentialRampToValueAtTime(0.25, start + offset + 0.02);
-                gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.35);
-
-                osc.connect(gain);
-                gain.connect(chimeCtx.destination);
-                osc.start(start + offset);
-                osc.stop(start + offset + 0.4);
-            });
+            return sfxCtx;
         } catch {
-            // Sound is optional.
+            return null;
+        }
+    }
+
+    function getNoise(ctx) {
+        if (!noiseBuffer || noiseBuffer.sampleRate !== ctx.sampleRate) {
+            noiseBuffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+            const data = noiseBuffer.getChannelData(0);
+
+            for (let i = 0; i < data.length; i++) {
+                data[i] = Math.random() * 2 - 1;
+            }
+        }
+
+        return noiseBuffer;
+    }
+
+    function playTone(ctx, time, frequency, duration, type, volume, endFrequency) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+
+        osc.type = type;
+        osc.frequency.setValueAtTime(frequency, time);
+
+        if (endFrequency) {
+            osc.frequency.exponentialRampToValueAtTime(endFrequency, time + duration);
+        }
+
+        gain.gain.setValueAtTime(0.0001, time);
+        gain.gain.exponentialRampToValueAtTime(volume, time + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(time);
+        osc.stop(time + duration + 0.05);
+    }
+
+    // Filtered noise burst: card flicks, riffles, whooshes.
+    function playNoise(ctx, time, duration, frequency, volume, endFrequency, q = 1) {
+        const source = ctx.createBufferSource();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+
+        source.buffer = getNoise(ctx);
+        filter.type = "bandpass";
+        filter.Q.value = q;
+        filter.frequency.setValueAtTime(frequency, time);
+
+        if (endFrequency) {
+            filter.frequency.exponentialRampToValueAtTime(endFrequency, time + duration);
+        }
+
+        gain.gain.setValueAtTime(0.0001, time);
+        gain.gain.exponentialRampToValueAtTime(volume, time + 0.005);
+        gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+
+        source.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+        source.start(time, Math.random() * 0.5, duration + 0.05);
+    }
+
+    // A riffle: many quick card clicks that speed up, then a soft "bridge".
+    function sfxRiffle(duration = 0.7) {
+        const ctx = sfxContext();
+
+        if (!ctx) return;
+
+        const start = ctx.currentTime + 0.02;
+        const clicks = 34;
+
+        for (let i = 0; i < clicks; i++) {
+            const progress = i / clicks;
+            const time = start + duration * Math.sqrt(progress) + Math.random() * 0.008;
+            playNoise(ctx, time, 0.02, 2200 + Math.random() * 2600, 0.28, null, 1.4);
+        }
+
+        playNoise(ctx, start + duration + 0.05, 0.22, 900, 0.18, 2400, 0.7);
+    }
+
+    function sfxDeal() {
+        const ctx = sfxContext();
+
+        if (!ctx) return;
+
+        const time = ctx.currentTime + 0.01;
+        playNoise(ctx, time, 0.06, 2600, 0.3, 1200, 0.9);
+    }
+
+    function sfxWhoosh() {
+        const ctx = sfxContext();
+
+        if (!ctx) return;
+
+        playNoise(ctx, ctx.currentTime + 0.01, 0.9, 300, 0.25, 3200, 0.6);
+    }
+
+    function sfxSlam() {
+        const ctx = sfxContext();
+
+        if (!ctx) return;
+
+        const time = ctx.currentTime + 0.01;
+        playTone(ctx, time, 140, 0.45, "sine", 0.7, 45);
+        playNoise(ctx, time, 0.18, 500, 0.45, 150, 0.8);
+    }
+
+    function sfxFanfare() {
+        const ctx = sfxContext();
+
+        if (!ctx) return;
+
+        const start = ctx.currentTime + 0.05;
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+
+        notes.forEach((frequency, i) => {
+            playTone(ctx, start + i * 0.13, frequency, 0.45, "triangle", 0.22);
+        });
+
+        // Final chord.
+        notes.forEach(frequency => {
+            playTone(ctx, start + 0.62, frequency, 1.4, "triangle", 0.11);
+            playTone(ctx, start + 0.62, frequency * 2, 1.0, "sine", 0.04);
+        });
+    }
+
+    // --------------------------------------------------
+    // ANIMATIONS: shuffle + deal at round start, win celebration at end
+    // --------------------------------------------------
+
+    const fx = {
+        intro: false,
+        celebrating: false,
+        turnAnnouncePending: false,
+        runId: 0
+    };
+
+    const SHUFFLE_SECONDS_MIN = 5;
+    const UNO_COLORS = ["#e3242b", "#0b5bd3", "#2e9e3e", "#f5c400"];
+
+    function reducedMotion() {
+        return window.matchMedia &&
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    }
+
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    // Animate between two transforms and keep the end state.
+    async function move(element, from, to, options) {
+        const animation = element.animate(
+            [{ transform: from }, { transform: to }],
+            { fill: "forwards", ...options }
+        );
+
+        try {
+            await animation.finished;
+        } catch {
+            // Animation cancelled (e.g. player left).
+        }
+
+        element.style.transform = to;
+        animation.cancel();
+    }
+
+    function createFxLayer(extraClass) {
+        const layer = document.createElement("div");
+        layer.className = `fx-layer ${extraClass || ""}`;
+        ($("gameScreen") || document.body).appendChild(layer);
+        return layer;
+    }
+
+    function clearFx() {
+        fx.runId += 1;
+        fx.intro = false;
+        fx.celebrating = false;
+        fx.turnAnnouncePending = false;
+
+        document.querySelectorAll(".fx-layer").forEach(el => el.remove());
+        $("gameScreen")?.classList.remove("fx-dealing");
+    }
+
+    function makeCardBack(className) {
+        const card = document.createElement("div");
+        card.className = className;
+
+        const face = document.createElement("span");
+        face.className = "card-back-face";
+
+        const oval = document.createElement("span");
+        oval.className = "card-back-oval";
+        oval.textContent = "UNO";
+
+        face.appendChild(oval);
+        card.appendChild(face);
+        return card;
+    }
+
+    function centerOf(rect) {
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }
+
+    // ---------- Round start: shuffle then deal ----------
+
+    async function startDealIntro() {
+        const runId = ++fx.runId;
+        const gameScreen = $("gameScreen");
+
+        fx.intro = true;
+        gameScreen?.classList.add("fx-dealing");
+
+        try {
+            if (!reducedMotion()) {
+                await playShuffle(runId);
+
+                if (runId === fx.runId) {
+                    await playDeal(runId);
+                }
+            }
+        } finally {
+            if (runId === fx.runId) {
+                finishDealIntro();
+            }
+        }
+    }
+
+    function finishDealIntro() {
+        document.querySelectorAll(".fx-deal-layer").forEach(el => el.remove());
+        $("gameScreen")?.classList.remove("fx-dealing");
+        fx.intro = false;
+
+        // Cards flip into the hand one by one.
+        document.querySelectorAll("#playerHand .uno-player-card").forEach((card, i) => {
+            card.animate(
+                [
+                    { transform: "translateY(60px) rotateY(90deg) scale(0.7)", opacity: 0 },
+                    { transform: "none", opacity: 1 }
+                ],
+                { duration: 380, delay: i * 70, easing: "cubic-bezier(0.2, 0.9, 0.3, 1.2)", fill: "backwards" }
+            );
+        });
+
+        // The first discard card flips over.
+        $("discardGlow")?.animate(
+            [
+                { transform: "rotateY(180deg) scale(0.6)", opacity: 0 },
+                { transform: "none", opacity: 1 }
+            ],
+            { duration: 500, easing: "ease-out" }
+        );
+
+        if (fx.turnAnnouncePending) {
+            fx.turnAnnouncePending = false;
+
+            const game = roomState?.game;
+            if (game && String(game.current_player_id) === String(playerId)) {
+                setTimeout(announceMyTurn, 450);
+            }
+        }
+    }
+
+    // Deck squared up: a slightly offset stack so its thickness shows.
+    function stackPose(i) {
+        return `translate(${i * 0.6}px, ${-i * 1.4}px) rotate(0deg)`;
+    }
+
+    // Deck split in two halves for a riffle; each half fanned a little.
+    function splitPose(i) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const depth = i >> 1;
+        return `translate(${side * (82 + depth * 5)}px, ${10 - depth * 3}px) ` +
+            `rotate(${side * (8 + depth * 1.6)}deg)`;
+    }
+
+    async function playShuffle(runId) {
+        const layer = createFxLayer("fx-deal-layer");
+        const title = document.createElement("div");
+        title.className = "fx-title";
+        title.textContent = "Shuffling the deck\u2026";
+
+        const deck = document.createElement("div");
+        deck.className = "fx-deck";
+
+        const cards = [];
+        for (let i = 0; i < 12; i++) {
+            const card = makeCardBack("fx-card");
+            card.style.transform = stackPose(i);
+            card.style.zIndex = String(i);
+            deck.appendChild(card);
+            cards.push(card);
+        }
+
+        layer.append(title, deck);
+
+        const started = performance.now();
+
+        // Deck drops onto the table.
+        await move(deck, "translateY(-60px) scale(0.6)", "none", { duration: 500, easing: "cubic-bezier(0.2, 1.3, 0.4, 1)" });
+
+        // Three riffle shuffles, then a cut; at least 5 seconds in total.
+        for (let round = 0; round < 3 && runId === fx.runId; round++) {
+            await Promise.all(cards.map((card, i) =>
+                move(card, stackPose(i), splitPose(i), { duration: 320, easing: "ease-out" })
+            ));
+
+            sfxRiffle(0.6);
+
+            await Promise.all(cards.map((card, i) =>
+                move(card, splitPose(i), stackPose(i), {
+                    duration: 380,
+                    delay: i * 35,
+                    easing: "cubic-bezier(0.3, 0.7, 0.4, 1)"
+                })
+            ));
+
+            // Square up the deck.
+            await move(deck, "scale(1)", "scale(1.04)", { duration: 110 });
+            await move(deck, "scale(1.04)", "scale(1)", { duration: 130 });
+        }
+
+        if (runId !== fx.runId) return;
+
+        // Cut: top half lifts off and goes underneath.
+        const top = cards.slice(6);
+        sfxWhoosh();
+        await Promise.all(top.map((card, j) =>
+            move(card, card.style.transform, `translate(0px, ${-140 - j}px) rotate(-4deg)`, { duration: 300, easing: "ease-out" })
+        ));
+        await Promise.all(top.map((card, j) =>
+            move(card, card.style.transform, stackPose(6 + j), { duration: 320, easing: "ease-in" })
+        ));
+
+        // Make sure the shuffle lasts at least 5 seconds.
+        const elapsed = performance.now() - started;
+        if (elapsed < SHUFFLE_SECONDS_MIN * 1000) {
+            await wait(SHUFFLE_SECONDS_MIN * 1000 - elapsed);
+        }
+
+        title.textContent = "Dealing cards\u2026";
+    }
+
+    async function playDeal(runId) {
+        const layer = document.querySelector(".fx-deal-layer");
+        const deck = layer?.querySelector(".fx-deck");
+        const game = roomState?.game;
+
+        if (!layer || !deck || !game) return;
+
+        // Let players see the table while cards fly to them.
+        layer.classList.add("fx-see-through");
+
+        const players = (roomState.players || []).filter(player =>
+            (game.players || []).some(p => String(p.id) === String(player.id))
+        );
+
+        const from = centerOf(deck.getBoundingClientRect());
+
+        const targetFor = player => {
+            if (String(player.id) === String(playerId)) {
+                const hand = $("playerHand");
+                if (hand) return centerOf(hand.getBoundingClientRect());
+            }
+
+            const seat = document.querySelector(
+                `.game-player[data-player-id="${CSS.escape(String(player.id))}"]`
+            );
+
+            return seat ? centerOf(seat.getBoundingClientRect()) : from;
+        };
+
+        // Deal a few rounds visibly (capped so it stays snappy).
+        const startingCards = roomState.settings?.starting_cards || 7;
+        const rounds = Math.max(3, Math.min(startingCards, Math.floor(36 / Math.max(players.length, 1))));
+        const flights = [];
+
+        for (let r = 0; r < rounds && runId === fx.runId; r++) {
+            for (const player of players) {
+                if (runId !== fx.runId) break;
+
+                const to = targetFor(player);
+                const card = makeCardBack("fx-fly");
+                card.style.left = `${from.x - 35}px`;
+                card.style.top = `${from.y - 51}px`;
+                layer.appendChild(card);
+
+                const spin = (Math.random() * 2 - 1) * 200;
+                const flight = card.animate(
+                    [
+                        { transform: "translate(0, 0) rotate(0deg) scale(1)", opacity: 1 },
+                        {
+                            transform: `translate(${to.x - from.x}px, ${to.y - from.y}px) rotate(${spin}deg) scale(0.55)`,
+                            opacity: 0.15
+                        }
+                    ],
+                    { duration: 430, easing: "cubic-bezier(0.25, 0.8, 0.3, 1)", fill: "forwards" }
+                );
+
+                flight.finished.then(() => card.remove()).catch(() => card.remove());
+                flights.push(flight.finished.catch(() => {}));
+
+                sfxDeal();
+
+                const seat = document.querySelector(
+                    `.game-player[data-player-id="${CSS.escape(String(player.id))}"]`
+                );
+                if (seat) {
+                    setTimeout(() => {
+                        seat.animate(
+                            [{ transform: "scale(1)" }, { transform: "scale(1.08)" }, { transform: "scale(1)" }],
+                            { duration: 220 }
+                        );
+                    }, 380);
+                }
+
+                await wait(75);
+            }
+        }
+
+        await Promise.all(flights);
+        await wait(150);
+    }
+
+    // ---------- Round end: celebrate the winning card ----------
+
+    async function startWinCelebration() {
+        const runId = ++fx.runId;
+        fx.intro = false;
+        fx.turnAnnouncePending = false;
+        fx.celebrating = true;
+
+        // In case a deal intro was still running.
+        document.querySelectorAll(".fx-deal-layer").forEach(el => el.remove());
+        $("gameScreen")?.classList.remove("fx-dealing");
+
+        try {
+            if (!reducedMotion()) {
+                await playWinAnimation(runId);
+            }
+        } finally {
+            if (runId === fx.runId) {
+                fx.celebrating = false;
+                document.querySelectorAll(".fx-win-layer").forEach(el => el.remove());
+                renderState();
+            }
+        }
+    }
+
+    const GLOW_BY_COLOR = {
+        red: "#ff3b3b",
+        blue: "#3b82f6",
+        green: "#4ade80",
+        yellow: "#fde047",
+        wild: "#fde047"
+    };
+
+    async function playWinAnimation(runId) {
+        const game = roomState?.game;
+        const card = game?.top_card;
+
+        if (!card) return;
+
+        const winner = (roomState.players || []).find(
+            player => String(player.id) === String(game.winner_id)
+        );
+        const iWon = winner && String(winner.id) === String(playerId);
+
+        const layer = createFxLayer("fx-win-layer");
+
+        // The winning card starts on the discard pile.
+        const startRect = $("topCard")?.getBoundingClientRect();
+        const width = startRect?.width || 112;
+        const height = startRect?.height || 164;
+        const startX = startRect ? startRect.left : window.innerWidth / 2 - width / 2;
+        const startY = startRect ? startRect.top : window.innerHeight / 2 - height / 2;
+
+        const winCard = document.createElement("div");
+        winCard.className = `uno-card face ${cardColorClass(card)} fx-win-card`;
+        winCard.style.left = `${startX}px`;
+        winCard.style.top = `${startY}px`;
+        winCard.style.width = `${width}px`;
+        winCard.style.height = `${height}px`;
+        winCard.style.setProperty("--win-glow", GLOW_BY_COLOR[cardColorClass(card)] || "#fde047");
+        fillCardFace(winCard, card);
+        layer.appendChild(winCard);
+
+        const dx = window.innerWidth / 2 - (startX + width / 2);
+        const dy = window.innerHeight * 0.4 - (startY + height / 2);
+        const scale = Math.min(2.4, (window.innerHeight * 0.42) / height);
+
+        sfxWhoosh();
+
+        // Fly to the centre with a double flip.
+        await move(
+            winCard,
+            "translate(0px, 0px) scale(1) rotateY(0deg) rotate(4deg)",
+            `translate(${dx}px, ${dy}px) scale(${scale}) rotateY(720deg) rotate(0deg)`,
+            { duration: 1150, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }
+        );
+
+        if (runId !== fx.runId) return;
+
+        sfxSlam();
+        winCard.classList.add("fx-glowing");
+        layer.classList.add("fx-flash");
+
+        // Shockwave ring.
+        const ring = document.createElement("div");
+        ring.className = "fx-shock";
+        layer.appendChild(ring);
+        ring.animate(
+            [{ transform: "translate(-50%, -50%) scale(0.2)", opacity: 1 },
+             { transform: "translate(-50%, -50%) scale(7)", opacity: 0 }],
+            { duration: 800, easing: "ease-out", fill: "forwards" }
+        );
+
+        launchConfetti(layer, 110);
+        sfxFanfare();
+
+        const title = document.createElement("div");
+        title.className = "fx-win-title";
+        title.textContent = "UNO!";
+        layer.appendChild(title);
+        title.animate(
+            [{ transform: "translate(-50%, 0) scale(0.2) rotate(-12deg)", opacity: 0 },
+             { transform: "translate(-50%, 0) scale(1.25) rotate(3deg)", opacity: 1, offset: 0.6 },
+             { transform: "translate(-50%, 0) scale(1) rotate(0deg)", opacity: 1 }],
+            { duration: 650, easing: "ease-out", fill: "forwards" }
+        );
+
+        await wait(650);
+
+        if (runId !== fx.runId) return;
+
+        const subtitle = document.createElement("div");
+        subtitle.className = "fx-win-subtitle";
+        const who = iWon ? "You win" : `${winner ? winner.name : "A player"} wins`;
+        subtitle.textContent = `${who} the ${roomState.match_over ? "match" : "round"}!`;
+        layer.appendChild(subtitle);
+        subtitle.animate(
+            [{ transform: "translate(-50%, 20px)", opacity: 0 },
+             { transform: "translate(-50%, 0)", opacity: 1 }],
+            { duration: 400, easing: "ease-out", fill: "forwards" }
+        );
+
+        // A second confetti wave for a match win.
+        if (roomState.match_over) {
+            setTimeout(() => launchConfetti(layer, 90), 900);
+        }
+
+        await wait(2700);
+
+        if (runId !== fx.runId) return;
+
+        const fade = layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 450, fill: "forwards" });
+        await fade.finished.catch(() => {});
+    }
+
+    function launchConfetti(layer, count) {
+        const originX = window.innerWidth / 2;
+        const originY = window.innerHeight * 0.4;
+
+        for (let i = 0; i < count; i++) {
+            const piece = document.createElement("div");
+            piece.className = "fx-confetti";
+            piece.style.left = `${originX}px`;
+            piece.style.top = `${originY}px`;
+            piece.style.background = UNO_COLORS[i % UNO_COLORS.length];
+            piece.style.width = `${6 + Math.random() * 7}px`;
+            piece.style.height = `${10 + Math.random() * 10}px`;
+            layer.appendChild(piece);
+
+            const angle = Math.random() * Math.PI * 2;
+            const power = 180 + Math.random() * 420;
+            const x = Math.cos(angle) * power;
+            const y = Math.sin(angle) * power * 0.7 - 160;
+            const fall = 500 + Math.random() * 500;
+            const spin = (Math.random() * 2 - 1) * 900;
+
+            piece.animate(
+                [
+                    { transform: "translate(0, 0) rotate(0deg)", opacity: 1 },
+                    { transform: `translate(${x}px, ${y}px) rotate(${spin / 2}deg)`, opacity: 1, offset: 0.35 },
+                    { transform: `translate(${x * 1.15}px, ${y + fall}px) rotate(${spin}deg)`, opacity: 0 }
+                ],
+                { duration: 2200 + Math.random() * 1200, easing: "cubic-bezier(0.15, 0.6, 0.35, 1)", fill: "forwards" }
+            );
         }
     }
 
@@ -1270,7 +1920,9 @@
         document.title = BASE_TITLE;
         lastTopCardId = null;
         wasMyTurn = false;
+        lastStatus = null;
         voiceMembers.clear();
+        clearFx();
 
         if ($("colorModal")) {
             $("colorModal").hidden = true;
@@ -1860,6 +2512,16 @@
 
         // Voice
         on("voiceToggleBtn", "click", toggleVoice);
+
+        // Sound effects on/off (remembered on this device)
+        updateSoundButton();
+        on("soundToggleBtn", "click", () => {
+            setSoundEnabled(!soundEnabled());
+
+            if (soundEnabled()) {
+                playTurnChime();
+            }
+        });
 
         // Wild card color selection
         on("cancelColorBtn", "click", () => {
