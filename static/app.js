@@ -707,6 +707,7 @@
 
         const players = Array.isArray(roomState.players) ? roomState.players : [];
         const declared = new Set((game.uno_declared || []).map(String));
+        const unoPending = new Set((game.uno_pending || []).map(String));
         const currentPlayer = players.find(
             player => String(player.id) === String(game.current_player_id)
         );
@@ -823,6 +824,11 @@
                     called.className = "uno-called";
                     called.textContent = "UNO!";
                     item.appendChild(called);
+                } else if (unoPending.has(String(player.id))) {
+                    const pending = document.createElement("span");
+                    pending.className = "uno-called uno-pending";
+                    pending.textContent = "Must call UNO!";
+                    item.appendChild(pending);
                 }
 
                 playersContainer.appendChild(item);
@@ -854,14 +860,25 @@
             const canCall =
                 myHand.length === 1 || (isMyTurn && myHand.length === 2);
 
-            $("unoBtn").disabled = alreadyCalled || !canCall;
-            $("unoBtn").textContent = alreadyCalled ? "UNO called" : "UNO!";
+            const mustCall = unoPending.has(String(playerId));
 
-            // Two cards on your turn: call UNO before playing, or draw 2.
+            $("unoBtn").disabled = alreadyCalled || !canCall;
+            $("unoBtn").textContent = alreadyCalled
+                ? "UNO called"
+                : mustCall ? "SAY UNO!" : "UNO!";
+
+            // Just dropped to one card: call UNO now or pick a card.
+            // (Calling with two cards on your turn also counts.)
             $("unoBtn").classList.toggle(
                 "uno-ready",
-                !alreadyCalled && isMyTurn && myHand.length === 2
+                !alreadyCalled && (mustCall || (isMyTurn && myHand.length === 2))
             );
+
+            if (mustCall && !unoPromptShown) {
+                notify("Say UNO! Press the UNO button now, or you pick 1 card.");
+            }
+
+            unoPromptShown = mustCall;
         }
 
         renderHand();
@@ -876,6 +893,7 @@
     // --------------------------------------------------
 
     let wasMyTurn = false;
+    let unoPromptShown = false;
     let splashTimer = null;
     let chimeCtx = null;
 

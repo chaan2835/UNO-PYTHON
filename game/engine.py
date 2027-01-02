@@ -95,6 +95,10 @@ class UnoGame:
         # Players who have called UNO for their current one-card hand.
         self.uno_declared = set()
 
+        # Players who just played down to one card without calling UNO.
+        # They get a short window to call it before the penalty applies.
+        self.uno_pending = set()
+
         self._deal_cards()
         self._start_discard_pile()
 
@@ -154,6 +158,7 @@ class UnoGame:
             "awaiting_draw_decision": self.drawn_card_id is not None,
             "deck_count": len(self.deck),
             "uno_declared": sorted(self.uno_declared),
+            "uno_pending": sorted(self.uno_pending),
         }
 
     def has_player(self, player_id):
@@ -273,10 +278,14 @@ class UnoGame:
         if len(player["hand"]) != 1:
             self.uno_declared.discard(player_id)
 
-        # Down to one card without calling UNO: automatic penalty.
-        uno_penalty = 0
-        if len(player["hand"]) == 1 and player_id not in self.uno_declared:
-            uno_penalty = len(self._draw_cards(player, UNO_PENALTY_CARDS))
+        # Down to one card without calling UNO: the player must call it
+        # now (see apply_uno_penalty), otherwise they pick a card.
+        uno_required = (
+            len(player["hand"]) == 1
+            and player_id not in self.uno_declared
+        )
+        if uno_required:
+            self.uno_pending.add(player_id)
 
         if card["value"] in ("wild", "wild4"):
             self.current_color = chosen_color
@@ -304,7 +313,7 @@ class UnoGame:
             "played_card": card,
             "round_over": self.round_over,
             "winner_id": self.winner_id,
-            "uno_penalty": uno_penalty,
+            "uno_required": uno_required,
         }
 
     def _apply_card_effect(self, card):
@@ -425,6 +434,7 @@ class UnoGame:
 
         if hand_size == 1 or (hand_size == 2 and is_turn):
             self.uno_declared.add(player_id)
+            self.uno_pending.discard(player_id)
             return True
 
         raise ValueError(
@@ -455,6 +465,30 @@ class UnoGame:
             "caught_player_id": target_id,
             "penalty_cards": len(drawn),
         }
+
+    def apply_uno_penalty(self, player_id):
+        """
+        Called when the UNO-call window closes. If the player still
+        hasn't called UNO and still holds one card, they pick a card.
+        Returns the number of cards drawn (0 if no penalty).
+        """
+        if player_id not in self.uno_pending:
+            return 0
+
+        self.uno_pending.discard(player_id)
+
+        if self.round_over or player_id in self.uno_declared:
+            return 0
+
+        try:
+            player = self.get_player(player_id)
+        except ValueError:
+            return 0
+
+        if len(player["hand"]) != 1:
+            return 0
+
+        return len(self._draw_cards(player, UNO_PENALTY_CARDS))
 
     def auto_pass(self, player_id):
         """
@@ -506,6 +540,7 @@ class UnoGame:
 
         self.deck[:0] = player["hand"]
         self.uno_declared.discard(player_id)
+        self.uno_pending.discard(player_id)
 
         if self.round_over:
             self.current_index %= max(len(self.players), 1)

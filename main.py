@@ -264,6 +264,49 @@ async def run_offline_turn(room, player_id):
 
 
 # --------------------------------------------------
+# UNO CALL WINDOW
+# --------------------------------------------------
+
+# After playing down to one card, a player has this long to press UNO
+# before they automatically pick a card.
+UNO_CALL_SECONDS = 4
+
+# Keep references so pending timers aren't garbage-collected.
+uno_call_tasks = set()
+
+
+def start_uno_call_window(room, player_id):
+    task = asyncio.create_task(enforce_uno_call(room, room.game, player_id))
+    uno_call_tasks.add(task)
+    task.add_done_callback(uno_call_tasks.discard)
+
+
+async def enforce_uno_call(room, game, player_id):
+    await asyncio.sleep(UNO_CALL_SECONDS)
+
+    # The room may be gone or a new round may have started.
+    if room.code not in ROOMS or room.game is not game:
+        return
+
+    drawn = game.apply_uno_penalty(player_id)
+
+    if not drawn:
+        return
+
+    await manager.broadcast_event(
+        room.code,
+        "uno_penalty",
+        {
+            "player_id": player_id,
+            "player_name": player_name(room, player_id),
+            "penalty_cards": drawn,
+        },
+    )
+
+    await update_room(room)
+
+
+# --------------------------------------------------
 # WEBSOCKET ACTIONS
 # --------------------------------------------------
 
@@ -356,16 +399,8 @@ async def handle_action(websocket, room, player_id, message):
             },
         )
 
-        if result.get("uno_penalty"):
-            await manager.broadcast_event(
-                room.code,
-                "uno_penalty",
-                {
-                    "player_id": player_id,
-                    "player_name": player_name(room, player_id),
-                    "penalty_cards": result["uno_penalty"],
-                },
-            )
+        if result.get("uno_required"):
+            start_uno_call_window(room, player_id)
         return
 
     if action == "draw_card":

@@ -992,6 +992,17 @@ label {
     font-weight: 900;
 }
 
+/* Player dropped to one card and hasn't called UNO yet */
+.uno-called.uno-pending {
+    background: #f97316;
+    animation: unoPendingBlink 0.6s ease-in-out infinite alternate;
+}
+
+@keyframes unoPendingBlink {
+    from { opacity: 1; }
+    to   { opacity: 0.45; }
+}
+
 /* Offline marker on player panels */
 .game-player.offline {
     opacity: 0.6;
