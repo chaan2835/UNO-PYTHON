@@ -1070,6 +1070,35 @@
         if (current.join("|") !== ids.join("|")) {
             ids.forEach(id => container.appendChild(seatEls.get(id)));
         }
+
+        positionSeats(ids);
+    }
+
+    // Seat everyone around the oval table, facing each other: you at the
+    // bottom, the others spread evenly around the rest of the table in
+    // play order (the next player sits to your left).
+    function positionSeats(ids) {
+        const count = ids.length;
+        const mine = ids.indexOf(String(playerId));
+        const base = mine >= 0 ? mine : 0;
+        const compact = window.innerWidth <= 600;
+        const radiusX = compact ? 41 : 43;   // % of the table area
+        const radiusY = compact ? 41 : 40;
+
+        ids.forEach((id, index) => {
+            const seat = seatEls.get(id);
+
+            if (!seat) return;
+
+            const offset = (index - base + count) % count;
+            const angle = ((90 + (offset * 360) / count) * Math.PI) / 180;
+            const sin = Math.sin(angle);
+
+            seat.style.left = `${50 + radiusX * Math.cos(angle)}%`;
+            seat.style.top = `${50 + radiusY * sin}%`;
+            seat.classList.toggle("seat-top", sin < -0.5);
+            seat.classList.toggle("seat-bottom", sin > 0.5);
+        });
     }
 
     function showSeatBubble(id, text, kind) {
@@ -1693,7 +1722,9 @@
                 );
                 if (seat) {
                     setTimeout(() => {
-                        seat.animate(
+                        // Bounce the figure, not the seat (the seat's own
+                        // transform positions it around the table).
+                        (seat.querySelector(".seat-avatar") || seat).animate(
                             [{ transform: "scale(1)" }, { transform: "scale(1.08)" }, { transform: "scale(1)" }],
                             { duration: 220 }
                         );
@@ -2974,6 +3005,14 @@
 
         // Voice
         on("voiceToggleBtn", "click", toggleVoice);
+
+        // Re-seat players when the screen size changes (e.g. phone rotated).
+        window.addEventListener("resize", () => {
+            const container = $("gamePlayers");
+            if (container) {
+                positionSeats([...container.children].map(el => el.dataset.playerId));
+            }
+        });
 
         // Unlock audio on the first tap/click/key so voice can be heard.
         ["pointerdown", "touchend", "keydown"].forEach(type => {

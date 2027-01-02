@@ -2034,6 +2034,137 @@ label {
     }
 }
 
+/* ---------- Round table: players seated around it ---------- */
+
+#gameScreen .table-area {
+    position: relative;
+    height: 600px;
+    /* room for the bottom seat's name and card count */
+    margin: 6px 0 44px;
+}
+
+/* The oval table in the middle, with a wooden rim */
+#gameScreen .table-area .table-felt {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: min(600px, 62%);
+    height: 270px;
+    min-height: 0;
+    max-width: none;
+    margin: 0;
+    padding: 18px;
+    transform: translate(-50%, -50%);
+    border: 14px solid #6b4423;
+    border-radius: 50%;
+    background:
+        radial-gradient(ellipse at 50% 40%, #2fae63 0%, #178a47 55%, #0c5e30 100%);
+    box-shadow:
+        inset 0 0 0 3px #00000033,
+        inset 0 10px 30px #0008,
+        0 0 0 4px #8b5a2b,
+        0 18px 40px #000a;
+}
+
+/* Seats are placed around the table by JS (left/top in %) */
+#gameScreen .table-seats {
+    position: absolute;
+    inset: 0;
+    display: block;
+    margin: 0;
+    padding: 0;
+    pointer-events: none;
+    z-index: 3;
+}
+
+#gameScreen .table-seats .game-player {
+    position: absolute;
+    width: 120px;
+    padding: 0;
+    pointer-events: auto;
+    transform: translate(-50%, -50%);
+    transition: left 0.4s ease, top 0.4s ease, opacity 0.3s;
+}
+
+#gameScreen .table-seats .game-player.current-turn {
+    transform: translate(-50%, calc(-50% - 4px));
+}
+
+#gameScreen .table-seats .seat-avatar {
+    width: 120px;
+    height: 120px;
+}
+
+/* The player nearest you (bottom) overlaps the table edge slightly */
+#gameScreen .table-seats .game-player.seat-bottom {
+    z-index: 2;
+}
+
+/* Keep the discard glow and piles above the table surface */
+#gameScreen .table-area .pile {
+    position: relative;
+    z-index: 1;
+}
+
+@media (max-width: 768px) {
+    #gameScreen .table-area {
+        height: 540px;
+    }
+
+    #gameScreen .table-area .table-felt {
+        width: 66%;
+        height: 230px;
+        border-width: 10px;
+    }
+}
+
+@media (max-width: 600px) {
+    #gameScreen .table-area {
+        height: 470px;
+        margin-bottom: 40px;
+    }
+
+    /* Narrower table so players at the sides don't cover the piles */
+    #gameScreen .table-area .table-felt {
+        width: 56%;
+        height: 190px;
+        padding: 8px;
+        gap: 10px;
+        border-width: 7px;
+    }
+
+    #gameScreen .table-area .draw-stack,
+    #gameScreen .table-area .uno-card.face {
+        width: 64px;
+        height: 94px;
+    }
+
+    #gameScreen .table-area .uno-card.face {
+        font-size: 13px;
+    }
+
+    #gameScreen .table-area .card-back-oval {
+        font-size: 16px;
+    }
+
+    #gameScreen .table-area .pile-label {
+        font-size: 10px;
+    }
+
+    #gameScreen .table-seats .game-player {
+        width: 84px;
+    }
+
+    #gameScreen .table-seats .seat-avatar {
+        width: 84px;
+        height: 84px;
+    }
+
+    #gameScreen .table-seats .seat-name {
+        font-size: 11px;
+    }
+}
+
 /* ---------- Sound toggle ---------- */
 
 .sound-toggle {
