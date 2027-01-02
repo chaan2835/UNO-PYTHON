@@ -366,6 +366,7 @@
                 break;
 
             case "card_played":
+                animateCardPlay(data.player_id, data.card);
                 break;
 
             case "room_left":
@@ -388,6 +389,7 @@
                 break;
 
             case "uno_declared":
+                showSeatBubble(data.player_id, "UNO!", "uno");
                 notify(
                     String(data.player_id) === String(playerId)
                         ? "You called UNO!"
@@ -788,79 +790,7 @@
                 typeof game.deck_count === "number" ? `(${game.deck_count})` : "";
         }
 
-        const playersContainer = $("gamePlayers");
-
-        if (playersContainer) {
-            playersContainer.innerHTML = "";
-
-            players.forEach(player => {
-                const item = document.createElement("div");
-                const isCurrentTurn =
-                    String(player.id) === String(game.current_player_id);
-                const isMe = String(player.id) === String(playerId);
-
-                item.className = "game-player";
-                item.dataset.playerId = player.id;
-
-                if (isCurrentTurn) item.classList.add("current-turn");
-                if (isMe) item.classList.add("my-player");
-                if (!player.connected) item.classList.add("offline");
-                if (isCurrentTurn) item.setAttribute("aria-current", "true");
-                if (voiceMembers.has(player.id)) item.classList.add("in-voice");
-                if (isSpeaking(player.id)) item.classList.add("speaking");
-
-                const avatar = makeSpan(
-                    "player-avatar",
-                    (player.name || "?").trim().charAt(0).toUpperCase()
-                );
-
-                if (voiceMembers.has(player.id)) {
-                    const mic = makeSpan("voice-badge", "\uD83C\uDFA4"); // 🎤
-                    mic.title = "In voice chat";
-                    avatar.appendChild(mic);
-                }
-
-                item.appendChild(avatar);
-
-                const name = document.createElement("strong");
-                name.textContent =
-                    player.name +
-                    (isMe ? " (You)" : "") +
-                    (player.connected ? "" : " (offline)");
-
-                const gamePlayer = (game.players || []).find(
-                    entry => String(entry.id) === String(player.id)
-                );
-
-                const cardCount = gamePlayer?.card_count ?? 0;
-
-                const count = document.createElement("small");
-                count.textContent = `${cardCount} ${cardCount === 1 ? "card" : "cards"}`;
-
-                item.append(name, count);
-
-                if (isCurrentTurn) {
-                    const badge = document.createElement("span");
-                    badge.className = "turn-badge";
-                    badge.textContent = isMe ? "YOUR TURN" : "PLAYING";
-                    item.appendChild(badge);
-                }
-
-                if (cardCount === 1 && declared.has(String(player.id))) {
-                    const called = document.createElement("span");
-                    called.className = "uno-called";
-                    called.textContent = "UNO!";
-                    item.appendChild(called);
-                } else if (unoPending.has(String(player.id))) {
-                    const pending = document.createElement("span");
-                    pending.className = "uno-called uno-pending";
-                    pending.textContent = "Must call UNO!";
-                    item.appendChild(pending);
-                }
-
-                playersContainer.appendChild(item);
-            });
-        }
+        renderSeats(players, game, declared, unoPending);
 
         renderTopCard(game.top_card, game.current_color);
         renderCurrentColor(game.current_color, game.top_card);
@@ -914,6 +844,337 @@
     // --------------------------------------------------
     // TOP CARD
     // --------------------------------------------------
+
+    // --------------------------------------------------
+    // SEATED PLAYERS (cartoon people sitting at the table)
+    // --------------------------------------------------
+
+    const SKIN_TONES = ["#ffdbac", "#f1c27d", "#e0ac69", "#c68642", "#8d5524"];
+    const HAIR_COLORS = ["#1c1c1c", "#2b1b0f", "#4a2f1a", "#8b5a2b", "#d4a017", "#a0522d"];
+    const SHIRT_COLORS = ["#e3242b", "#0b5bd3", "#2e9e3e", "#f59e0b", "#8b5cf6", "#ec4899", "#14b8a6"];
+
+    const seatEls = new Map();          // player id -> seat element
+    const lastCardCounts = new Map();   // player id -> card count last render
+
+    function hashString(text) {
+        let hash = 2166136261;
+
+        for (let i = 0; i < text.length; i++) {
+            hash ^= text.charCodeAt(i);
+            hash = Math.imul(hash, 16777619);
+        }
+
+        return hash >>> 0;
+    }
+
+    // Same look for a player on every screen (derived from their id).
+    function avatarLook(id) {
+        const h = hashString(String(id));
+
+        return {
+            skin: SKIN_TONES[h % SKIN_TONES.length],
+            hair: HAIR_COLORS[(h >>> 4) % HAIR_COLORS.length],
+            shirt: SHIRT_COLORS[(h >>> 8) % SHIRT_COLORS.length],
+            style: (h >>> 12) % 3
+        };
+    }
+
+    // Colours come only from the constant palettes above, never from
+    // player input, so building the SVG as a string is safe.
+    function avatarSvg(look) {
+        const { skin, hair, shirt, style } = look;
+
+        const hairBack = style === 2
+            ? `<path d="M36 58 C32 26 88 26 84 58 L88 88 Q60 96 32 88 Z" fill="${hair}"/>`
+            : "";
+
+        const hairTop = [
+            // short
+            `<path d="M37 54 C36 30 84 30 83 54 C78 42 68 37 60 39 C51 37 42 42 37 54 Z" fill="${hair}"/>`,
+            // spiky
+            `<path d="M36 55 L38 38 L45 44 L48 30 L55 40 L60 27 L65 40 L72 30 L75 44 L82 38 L84 55 C76 44 44 44 36 55 Z" fill="${hair}"/>`,
+            // long with fringe
+            `<path d="M37 56 C35 30 85 30 83 56 C80 46 74 41 66 43 C60 39 48 42 37 56 Z" fill="${hair}"/>`
+        ][style];
+
+        return `
+<svg class="avatar-svg" viewBox="0 0 120 130" aria-hidden="true" focusable="false">
+  <rect class="chair" x="20" y="30" width="80" height="100" rx="20" fill="#5b3a1e"/>
+  <rect x="26" y="36" width="68" height="90" rx="16" fill="#7a4e2a"/>
+  <g class="avatar-figure">
+    <g class="avatar-body">
+      <path d="M26 132 C26 102 38 88 60 88 C82 88 94 102 94 132 Z" fill="${shirt}"/>
+      <path d="M50 88 L60 100 L70 88 Z" fill="#ffffff" opacity="0.35"/>
+      <rect x="53" y="72" width="14" height="18" rx="6" fill="${skin}"/>
+      <path class="arm arm-left" d="M36 98 Q36 112 47 113" stroke="${shirt}" stroke-width="10" fill="none" stroke-linecap="round"/>
+      <path class="arm arm-right" d="M84 98 Q84 112 73 113" stroke="${shirt}" stroke-width="10" fill="none" stroke-linecap="round"/>
+    </g>
+    <g class="avatar-head">
+      ${hairBack}
+      <circle cx="38" cy="57" r="4.5" fill="${skin}"/>
+      <circle cx="82" cy="57" r="4.5" fill="${skin}"/>
+      <circle cx="60" cy="55" r="22" fill="${skin}"/>
+      ${hairTop}
+      <path d="M48 50 Q52 48 56 50 M64 50 Q68 48 72 50" stroke="#3b2414" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      <g class="eyes">
+        <ellipse cx="52" cy="57" rx="2.7" ry="3.2" fill="#1f2937"/>
+        <ellipse cx="68" cy="57" rx="2.7" ry="3.2" fill="#1f2937"/>
+        <circle cx="53" cy="56" r="0.9" fill="#fff"/>
+        <circle cx="69" cy="56" r="0.9" fill="#fff"/>
+      </g>
+      <circle cx="46" cy="64" r="3.2" fill="#f87171" opacity="0.3"/>
+      <circle cx="74" cy="64" r="3.2" fill="#f87171" opacity="0.3"/>
+      <path class="mouth mouth-closed" d="M53 66 Q60 72 67 66" stroke="#7c2d12" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+      <ellipse class="mouth mouth-open" cx="60" cy="68" rx="4.5" ry="3.6" fill="#7c2d12"/>
+    </g>
+    <g class="fan"></g>
+    <circle class="hand" cx="47" cy="113" r="6" fill="${skin}"/>
+    <circle class="hand" cx="73" cy="113" r="6" fill="${skin}"/>
+  </g>
+</svg>`;
+    }
+
+    // Small card backs fanned in the player's hands (max 7 drawn).
+    function renderFan(fan, count) {
+        const shown = Math.min(count, 7);
+        const spread = shown > 1 ? 56 / (shown - 1) : 0;
+        let cards = "";
+
+        for (let i = 0; i < shown; i++) {
+            const angle = shown > 1 ? -28 + i * spread : 0;
+            cards +=
+                `<g transform="rotate(${angle.toFixed(1)} 60 122)">` +
+                `<rect x="53" y="88" width="14" height="21" rx="2.5" fill="#111" stroke="#fff" stroke-width="1.4"/>` +
+                `<ellipse cx="60" cy="98.5" rx="3.6" ry="6" fill="#e3242b" transform="rotate(-28 60 98.5)"/>` +
+                `</g>`;
+        }
+
+        fan.innerHTML = cards;
+    }
+
+    function createSeat(player) {
+        const seat = document.createElement("div");
+        seat.className = "game-player";
+        seat.dataset.playerId = player.id;
+
+        // Each person breathes and blinks on their own rhythm.
+        const h = hashString(String(player.id));
+        seat.style.setProperty("--idle-delay", `${-(h % 3000) / 1000}s`);
+        seat.style.setProperty("--blink-delay", `${-(h % 4500) / 1000}s`);
+
+        const avatar = document.createElement("div");
+        avatar.className = "seat-avatar";
+        avatar.innerHTML = avatarSvg(avatarLook(player.id));
+
+        const thinking = makeSpan("seat-bubble thinking");
+        thinking.append(makeSpan("dot"), makeSpan("dot"), makeSpan("dot"));
+
+        const sleeping = makeSpan("seat-bubble sleep", "\uD83D\uDCA4"); // 💤
+
+        avatar.append(thinking, sleeping);
+
+        const name = document.createElement("strong");
+        name.className = "seat-name";
+
+        const count = document.createElement("small");
+        count.className = "seat-count";
+
+        const status = makeSpan("seat-status");
+
+        seat.append(avatar, name, count, status);
+        return seat;
+    }
+
+    function renderSeats(players, game, declared, unoPending) {
+        const container = $("gamePlayers");
+
+        if (!container) return;
+
+        const ids = players.map(player => String(player.id));
+
+        // Remove seats of players who left.
+        for (const [id, seat] of seatEls) {
+            if (!ids.includes(id)) {
+                seat.remove();
+                seatEls.delete(id);
+                lastCardCounts.delete(id);
+            }
+        }
+
+        players.forEach(player => {
+            const id = String(player.id);
+            let seat = seatEls.get(id);
+
+            if (!seat) {
+                seat = createSeat(player);
+                seatEls.set(id, seat);
+            }
+
+            const isCurrentTurn = id === String(game.current_player_id);
+            const isMe = id === String(playerId);
+            const gamePlayer = (game.players || []).find(entry => String(entry.id) === id);
+            const cardCount = gamePlayer?.card_count ?? 0;
+
+            seat.classList.toggle("current-turn", isCurrentTurn);
+            seat.classList.toggle("my-player", isMe);
+            seat.classList.toggle("offline", !player.connected);
+            seat.classList.toggle("in-voice", voiceMembers.has(player.id));
+            seat.classList.toggle("speaking", isSpeaking(player.id));
+
+            if (isCurrentTurn) {
+                seat.setAttribute("aria-current", "true");
+            } else {
+                seat.removeAttribute("aria-current");
+            }
+
+            seat.querySelector(".seat-name").textContent =
+                (voiceMembers.has(player.id) ? "\uD83C\uDFA4 " : "") +
+                player.name +
+                (isMe ? " (You)" : "");
+
+            seat.querySelector(".seat-count").textContent =
+                `${cardCount} ${cardCount === 1 ? "card" : "cards"}` +
+                (player.connected ? "" : " \u00B7 offline");
+
+            const fan = seat.querySelector(".fan");
+            if (fan.dataset.count !== String(cardCount)) {
+                renderFan(fan, cardCount);
+                fan.dataset.count = String(cardCount);
+            }
+
+            // Turn / UNO badges.
+            const status = seat.querySelector(".seat-status");
+            status.replaceChildren();
+
+            if (isCurrentTurn) {
+                status.appendChild(makeSpan("turn-badge", isMe ? "YOUR TURN" : "PLAYING"));
+            }
+
+            if (cardCount === 1 && declared.has(id)) {
+                status.appendChild(makeSpan("uno-called", "UNO!"));
+            } else if (unoPending.has(id)) {
+                status.appendChild(makeSpan("uno-called uno-pending", "Must call UNO!"));
+            }
+
+            // Cards flying in when someone draws (not during the deal).
+            const previous = lastCardCounts.get(id);
+            if (previous !== undefined && cardCount > previous && !fx.intro) {
+                animateDraw(id, cardCount - previous);
+            }
+            lastCardCounts.set(id, cardCount);
+        });
+
+        // Keep seat order in sync without re-inserting (which would
+        // restart the idle animations).
+        const current = [...container.children].map(el => el.dataset.playerId);
+        if (current.join("|") !== ids.join("|")) {
+            ids.forEach(id => container.appendChild(seatEls.get(id)));
+        }
+    }
+
+    function showSeatBubble(id, text, kind) {
+        const avatar = seatEls.get(String(id))?.querySelector(".seat-avatar");
+
+        if (!avatar) return;
+
+        const bubble = makeSpan(`seat-bubble ${kind} pop`, text);
+        avatar.appendChild(bubble);
+        setTimeout(() => bubble.remove(), 2200);
+    }
+
+    function seatFanRect(id) {
+        if (String(id) === String(playerId)) {
+            const hand = $("playerHand");
+            if (hand) return hand.getBoundingClientRect();
+        }
+
+        const seat = seatEls.get(String(id));
+        return (seat?.querySelector(".fan") || seat)?.getBoundingClientRect() || null;
+    }
+
+    // The player swings their arm and the card flies onto the pile.
+    function animateCardPlay(id, card) {
+        if (!card || fx.intro || fx.celebrating || reducedMotion()) return;
+
+        const target = $("topCard");
+        const fromRect = seatFanRect(id);
+
+        if (!target || !fromRect) return;
+
+        const seat = seatEls.get(String(id));
+        if (seat) {
+            seat.classList.remove("throwing");
+            void seat.offsetWidth;
+            seat.classList.add("throwing");
+            setTimeout(() => seat.classList.remove("throwing"), 600);
+        }
+
+        const to = target.getBoundingClientRect();
+        const from = centerOf(fromRect);
+        const end = centerOf(to);
+
+        const flyer = document.createElement("div");
+        flyer.className = `uno-card face ${cardColorClass(card)} fx-play-card`;
+        flyer.style.left = `${to.left}px`;
+        flyer.style.top = `${to.top}px`;
+        flyer.style.width = `${to.width}px`;
+        flyer.style.height = `${to.height}px`;
+        fillCardFace(flyer, card);
+        $("gameScreen").appendChild(flyer);
+
+        target.style.visibility = "hidden";
+        sfxDeal();
+
+        const flight = flyer.animate(
+            [
+                { transform: `translate(${from.x - end.x}px, ${from.y - end.y}px) scale(0.3) rotate(-30deg)`, opacity: 0.9 },
+                { transform: `translate(${(from.x - end.x) * 0.35}px, ${(from.y - end.y) * 0.35 - 40}px) scale(0.8) rotate(160deg)`, offset: 0.6 },
+                { transform: "translate(0, 0) scale(1) rotate(364deg)", opacity: 1 }
+            ],
+            { duration: 520, easing: "cubic-bezier(0.3, 0.7, 0.4, 1)" }
+        );
+
+        const done = () => {
+            flyer.remove();
+            target.style.visibility = "";
+        };
+
+        flight.finished.then(done).catch(done);
+    }
+
+    // Card backs fly from the draw pile to whoever drew.
+    function animateDraw(id, amount) {
+        if (fx.celebrating || reducedMotion()) return;
+
+        const deck = $("drawCardBtn");
+        const toRect = seatFanRect(id);
+
+        if (!deck || !toRect) return;
+
+        const from = centerOf(deck.getBoundingClientRect());
+        const to = centerOf(toRect);
+
+        for (let i = 0; i < Math.min(amount, 4); i++) {
+            setTimeout(() => {
+                const card = makeCardBack("fx-fly");
+                card.style.left = `${from.x - 35}px`;
+                card.style.top = `${from.y - 51}px`;
+                card.style.zIndex = "140";
+                $("gameScreen").appendChild(card);
+
+                const flight = card.animate(
+                    [
+                        { transform: "translate(0, 0) rotate(0deg) scale(1)", opacity: 1 },
+                        { transform: `translate(${to.x - from.x}px, ${to.y - from.y}px) rotate(${i % 2 ? 25 : -25}deg) scale(0.45)`, opacity: 0.2 }
+                    ],
+                    { duration: 450, easing: "cubic-bezier(0.3, 0.7, 0.4, 1)" }
+                );
+
+                sfxDeal();
+                flight.finished.then(() => card.remove()).catch(() => card.remove());
+            }, i * 130);
+        }
+    }
 
     // --------------------------------------------------
     // YOUR-TURN ANNOUNCEMENT
@@ -1930,6 +2191,9 @@
         lastStatus = null;
         voiceMembers.clear();
         clearFx();
+        seatEls.forEach(seat => seat.remove());
+        seatEls.clear();
+        lastCardCounts.clear();
 
         if ($("colorModal")) {
             $("colorModal").hidden = true;
