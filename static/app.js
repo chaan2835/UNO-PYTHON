@@ -857,8 +857,8 @@
 
         if ($("unoBtn")) {
             const alreadyCalled = declared.has(String(playerId));
-            const canCall =
-                myHand.length === 1 || (isMyTurn && myHand.length === 2);
+            // UNO is called once you're down to your last card.
+            const canCall = myHand.length === 1;
 
             const mustCall = unoPending.has(String(playerId));
 
@@ -867,11 +867,11 @@
                 ? "UNO called"
                 : mustCall ? "SAY UNO!" : "UNO!";
 
-            // Just dropped to one card: call UNO now or pick a card.
-            // (Calling with two cards on your turn also counts.)
+            // Highlight only when the player is down to their last card
+            // and still has to call UNO.
             $("unoBtn").classList.toggle(
                 "uno-ready",
-                !alreadyCalled && (mustCall || (isMyTurn && myHand.length === 2))
+                !alreadyCalled && (mustCall || myHand.length === 1)
             );
 
             if (mustCall && !unoPromptShown) {
