@@ -78,7 +78,8 @@ class UnoGame:
         self.deck = create_deck()
         self.discard_pile = []
 
-        self.current_index = 0
+        # A random player starts each round (not always the host).
+        self.current_index = random.randrange(len(self.players))
         self.direction = 1
         self.current_color = None
 

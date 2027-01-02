@@ -1269,13 +1269,20 @@
             { duration: 500, easing: "ease-out" }
         );
 
+        const game = roomState?.game;
+        const firstIsMe = game && String(game.current_player_id) === String(playerId);
+
         if (fx.turnAnnouncePending) {
             fx.turnAnnouncePending = false;
 
-            const game = roomState?.game;
-            if (game && String(game.current_player_id) === String(playerId)) {
+            if (firstIsMe) {
                 setTimeout(announceMyTurn, 450);
             }
+        }
+
+        // Tell everyone who was picked to go first.
+        if (game && !firstIsMe) {
+            notify(`${playerNameById(game.current_player_id)} plays first!`);
         }
     }
 
